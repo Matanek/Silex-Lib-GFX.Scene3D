@@ -1,5 +1,9 @@
 # Changelog
 
+## [Unreleased]
+
+- Sun shadow filtering accounts for the slope of the receiving surface. Higher sun shadow softness also widens filtering near contacts, where jagged edges were most visible.
+
 ## [0.4.0] - 2026-11-09
 
 - Refresh batch visibility bounds when the mesh radius changes, even with unchanged transforms, keeping deforming world-space geometry visible as it travels.

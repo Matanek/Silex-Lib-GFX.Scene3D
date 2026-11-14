@@ -1,5 +1,9 @@
 # Historique
 
+## [Unreleased]
+
+- Le filtrage des ombres solaires tient compte de la pente des surfaces. Une douceur solaire élevée élargit aussi le filtre près des contacts, où les bords dentelés étaient les plus visibles.
+
 ## [0.4.0] - 2026-11-09
 
 - Recalcule les bornes de visibilité des lots quand le rayon du maillage change, même à transformation inchangée ; les géométries déformables restent visibles pendant leur déplacement.

@@ -411,16 +411,18 @@ float poisson_pcf_shadow(
     float4 rect,
     float receiverDepth,
     float texel,
-    float radius
+    float radius,
+    float2 depthGradient
 ) {
     float visibility = 0.0;
     [unroll]
     for (int sampleIndex = 0; sampleIndex < 16; ++sampleIndex) {
+        const float2 offset = shadowPoissonDisk[sampleIndex] * radius;
         visibility += atlas_shadow_compare(
-            uv + shadowPoissonDisk[sampleIndex] * radius,
+            uv + offset,
             rect,
             texel,
-            receiverDepth
+            receiverDepth + dot(depthGradient, offset)
         );
     }
     return visibility * (1.0 / 16.0);
@@ -432,7 +434,9 @@ float pcss_shadow(
     float receiverDepth,
     float bias,
     float texel,
-    float softness
+    float softness,
+    float2 depthGradient,
+    float minimumRadius
 ) {
     if (softness <= 0.0001) {
         return atlas_shadow_compare(uv, rect, texel, receiverDepth - bias);
@@ -441,7 +445,8 @@ float pcss_shadow(
     const float safeRadius = min(edgeDistance.x, edgeDistance.y);
     const float lightSize = 1.5;
     const float searchRadius = min(
-        lightSize * texel * softness * 0.5,
+        max(lightSize * texel * softness * 0.5,
+            minimumRadius > texel ? minimumRadius : 0.0),
         safeRadius
     );
     static const float2 blockerOffsets[8] = {
@@ -454,13 +459,15 @@ float pcss_shadow(
     float blockerCount = 0.0;
     [unroll]
     for (int sampleIndex = 0; sampleIndex < 8; ++sampleIndex) {
+        const float2 offset = blockerOffsets[sampleIndex] * searchRadius;
         const float depth = atlas_shadow_depth(
-            uv + blockerOffsets[sampleIndex] * searchRadius,
+            uv + offset,
             rect,
             texel
         );
-        if (depth < receiverDepth - bias) {
-            blockerDepth += depth;
+        const float centeredDepth = depth - dot(depthGradient, offset);
+        if (centeredDepth < receiverDepth - bias) {
+            blockerDepth += centeredDepth;
             blockerCount += 1.0;
         }
     }
@@ -469,7 +476,7 @@ float pcss_shadow(
     const float penumbra = (receiverDepth - averageBlocker) * lightSize
         / max(averageBlocker, 0.001);
     const float filterRadius = min(
-        max(penumbra * texel * softness, texel),
+        max(penumbra * texel * softness, minimumRadius),
         safeRadius
     );
     return poisson_pcf_shadow(
@@ -477,7 +484,8 @@ float pcss_shadow(
         rect,
         receiverDepth - bias,
         texel,
-        filterRadius
+        filterRadius,
+        depthGradient
     );
 }
 
@@ -568,6 +576,7 @@ float projected_face_shadow(
     int lightIndex,
     int projectedFace,
     float3 offsetPosition,
+    float3 normal,
     float slope,
     float texel,
     out bool valid
@@ -584,13 +593,32 @@ float projected_face_shadow(
         || ndc.z < 0.0 || ndc.z > 1.0) return 1.0;
     valid = true;
     const float bias = shadowSettings[lightIndex].y * (0.25 + slope * 0.75);
+    const bool sun = shadowSlots[lightIndex].z < 0.5;
+    float2 depthGradient = 0.0;
+    if (sun) {
+        // Sun cascades are orthographic. Evaluate the sloping receiver at
+        // each filter tap instead of comparing every tap at the center depth.
+        const float3 rowX = shadowMatrices[projectedFace][0].xyz;
+        const float3 rowY = shadowMatrices[projectedFace][1].xyz;
+        const float3 rowZ = shadowMatrices[projectedFace][2].xyz;
+        const float normalZ = dot(normal, rowZ);
+        if (abs(normalZ) > 1e-7) {
+            depthGradient = float2(
+                -2.0 * dot(normal, rowX) / dot(rowX, rowX),
+                 2.0 * dot(normal, rowY) / dot(rowY, rowY)
+            ) * (dot(rowZ, rowZ) / normalZ);
+            depthGradient = clamp(depthGradient, -4.0, 4.0);
+        }
+    }
     return pcss_shadow(
         uv,
         shadowAtlasRects[projectedFace],
         ndc.z,
         bias,
         texel,
-        shadowSlots[lightIndex].w
+        shadowSlots[lightIndex].w,
+        depthGradient,
+        texel * (sun ? max(1.0, 2.0 * shadowSlots[lightIndex].w) : 1.0)
     );
 }
 
@@ -680,7 +708,7 @@ float shadow_visibility(
     }
     bool primaryValid;
     float visibility = projected_face_shadow(
-        lightIndex, projectedFace, offsetPosition, slope, texel, primaryValid
+        lightIndex, projectedFace, offsetPosition, normal, slope, texel, primaryValid
     );
     if (cascaded && projectedFace + 1 < firstFace + faceCount) {
         const float2 split = shadowProjectedDepths[projectedFace].xy;
@@ -692,6 +720,7 @@ float shadow_visibility(
                 lightIndex,
                 projectedFace + 1,
                 offsetPosition,
+                normal,
                 slope,
                 texel,
                 nextValid
