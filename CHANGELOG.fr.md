@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Une instance de modèle peut libérer les entités et assets créés par son instanciation.
+
 - Le filtrage des ombres solaires tient compte de la pente des surfaces. Une douceur solaire élevée élargit aussi le filtre près des contacts, où les bords dentelés étaient les plus visibles.
 
 ## [0.4.0] - 2026-11-09

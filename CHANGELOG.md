@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- A model instance can release the entities and assets created during instantiation.
+
 - Sun shadow filtering accounts for the slope of the receiving surface. Higher sun shadow softness also widens filtering near contacts, where jagged edges were most visible.
 
 ## [0.4.0] - 2026-11-09

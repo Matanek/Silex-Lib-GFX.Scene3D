@@ -165,6 +165,9 @@ remains independent from imported assets: `Geometry.Cube.make()`,
 `Geometry.Plane.make()`, and future generators continue to produce native
 `Scene3D.Geometry.Mesh` values for `Meshes.add`.
 
+Call `instance.remove(world, meshes, images)` with the original world and
+stores to remove the entities and release the assets created for that instance.
+
 ## Planar vector text
 
 `Scene3D.Text` converts a shaped `GFX.Font.GlyphRun` into physical triangles.

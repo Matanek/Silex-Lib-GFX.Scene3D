@@ -139,6 +139,10 @@ let instance = Scene3D.instantiate(model, world, meshes, images)
 print("$(instance.entities.count()) primitives")
 ```
 
+Appelez `instance.remove(world, meshes, images)` avec le monde et les magasins
+d’origine pour retirer les entités et libérer les assets créés pour cette
+instance.
+
 La géométrie procédurale reste indépendante et produit des
 `Scene3D.Geometry.Mesh` natifs.
 

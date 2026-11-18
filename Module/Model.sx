@@ -15,6 +15,33 @@ use GFX.Scene3D.Transform
 public struct ModelInstance {
     let entities:ECS.Entity[]
     let roots:ECS.Entity[]
+    private var mesh_handles:MeshHandle[]
+    private var image_handles:Image.Handle[]
+
+    init(entities:ECS.Entity[], roots:ECS.Entity[]) {
+        self.entities = entities
+        self.roots = roots
+        self.mesh_handles = []
+        self.image_handles = []
+    }
+
+    module init(
+        entities:ECS.Entity[], roots:ECS.Entity[],
+        mesh_handles:MeshHandle[], image_handles:Image.Handle[]
+    ) {
+        self.entities = entities
+        self.roots = roots
+        self.mesh_handles = mesh_handles
+        self.image_handles = image_handles
+    }
+
+    func remove(world:&ECS.World, meshes:&Meshes, images:&Image.Store) {
+        for entity in self.entities {
+            if world.is_alive(entity) { world.destroy(entity) }
+        }
+        for handle in self.mesh_handles { meshes.remove(handle) }
+        for handle in self.image_handles { images.remove(handle) }
+    }
 }
 
 public func instantiate(
@@ -97,7 +124,7 @@ public func instantiate(
         }
         node_index++
     }
-    return ModelInstance(entities:entities, roots:roots)
+    return ModelInstance(entities:entities, roots:roots, mesh_handles:handles, image_handles:image_handles)
 }
 
 func scene_geometry(source:Model.Geometry) Geometry.Mesh {

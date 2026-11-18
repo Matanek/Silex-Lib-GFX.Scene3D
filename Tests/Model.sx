@@ -32,6 +32,22 @@ test "instantiate imported model geometry and PBR materials into Scene3D" {
         }
     }
     assert(textured > 0)
+    var instance_meshes:Scene3D.MeshHandle[] = []
+    var instance_textures:Image.Handle[] = []
+    for entity in instance.entities {
+        instance_meshes.append(world.get<Scene3D.Mesh>(entity).asset)
+        if world.has<Scene3D.MaterialSettings>(entity) {
+            let textures = world.get<Scene3D.MaterialSettings>(entity).textures
+            let maps:Scene3D.MaterialTexture?[] = [
+                textures.albedo, textures.normal, textures.metallic_roughness,
+                textures.occlusion, textures.emission
+            ]
+            for texture in maps {
+                if let value = texture { instance_textures.append(value.image) }
+            }
+        }
+    }
+    assert(!instance_textures.is_empty())
 
     let vertices:Model.Vertex[] = [
         Model.Vertex(position:Math.Vec3(-0.5, -0.5, 0.0)),
@@ -56,4 +72,10 @@ test "instantiate imported model geometry and PBR materials into Scene3D" {
         world.get<Scene3D.MaterialSettings>(transparent.entities[0]).alpha ==
         Scene3D.AlphaMode.blend
     )
+    instance.remove(world, meshes, images)
+    for entity in instance.entities { assert(!world.is_alive(entity)) }
+    for handle in instance_meshes { assert(!meshes.contains(handle)) }
+    for handle in instance_textures { assert(!images.contains(handle)) }
+    assert(world.is_alive(transparent.entities[0]))
+
 }
