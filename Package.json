@@ -1,6 +1,6 @@
 {
   "name": "GFX.Scene3D",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": {
     "en": "Retained 3D scenes with geometry, materials, sprites, lighting, cameras, and GPU rendering.",
     "fr": "Scènes 3D retenues avec géométrie, matériaux, sprites, éclairage, caméras et rendu GPU."

@@ -1,6 +1,6 @@
 # Historique
 
-## [Unreleased]
+## [0.5.0] - 2026-12-27
 
 - Une instance de modèle peut libérer les entités et assets créés par son instanciation.
 

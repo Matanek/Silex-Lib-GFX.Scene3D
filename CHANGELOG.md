@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.5.0] - 2026-12-27
 
 - A model instance can release the entities and assets created during instantiation.
 
