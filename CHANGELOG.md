@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Short-range point lights share the atlas more efficiently with a fixed sun. The plugin’s optional `cache_shadows` setting reuses unchanged shadow maps.
+
 - Camera and SSAO pipelines now use the depth format selected in GFX.Rendering.
 
 - Added the isolated `AmbientOcclusion3D.visualize` view. SSAO now uses triangle normals and a depth-aware filter to reduce banding at corners.

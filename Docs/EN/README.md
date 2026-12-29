@@ -308,6 +308,19 @@ Adjacent sun cascades overlap by eight percent and blend across that shared
 range. Resolution and bias therefore change progressively instead of producing
 a hard line at a cascade boundary.
 
+## Fixed shadows and point lights
+
+When one fixed sun shares the atlas with point lights, the renderer sizes
+their six faces using the longest point light range and the width of the
+sun projection. It packs them below the sun map when this gives the sun
+more pixels than a uniform grid.
+
+`Scene3D.Plugin(cache_shadows:true)` lets the renderer reuse the atlas across
+frames. Changes to light projections, caster geometry or transforms trigger
+a redraw. Camera-dependent cascades and shadow-casting Canvas panels prevent
+reuse. Caching is off by default. When the atlas is reused, shadow draw
+counters read zero.
+
 ## Automatic batching
 
 The built-in renderer automatically instances compatible opaque and alpha-mask

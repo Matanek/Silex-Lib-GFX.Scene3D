@@ -162,6 +162,9 @@ package class Renderer {
     private var shadow_uniform:str
     private var tone_mapping_uniform:str
     private var skybox_background_uniform:str
+    private let cache_shadows:bool
+    private var cached_faces:Shadows.Face[] = []
+    private var cached_batch_count:int = -1
     private var shadow_texture:GPU.Texture? = null
     private var shadow_sampler:GPU.Sampler? = null
     private var frame_depth_format:GPU.TextureFormat = GPU.TextureFormat.depth16
@@ -188,7 +191,8 @@ package class Renderer {
     private var sprite_instance_capacity:int
     private var sprite_instance_packed:str
 
-    init() {
+    init(cache_shadows:bool = false) {
+        self.cache_shadows = cache_shadows
         self.meshes = []
         self.images = []
         self.instance_models = []
@@ -984,6 +988,13 @@ package class Renderer {
         let index = self.active_batches
         if index < self.batches.count() {
             var batch = self.batches[index]
+            if self.cache_shadows && (batch.cache != draw.cache ||
+                batch.settings.casts_shadows != draw.settings.casts_shadows ||
+                batch.settings.double_sided != draw.settings.double_sided ||
+                batch.settings.alpha != draw.settings.alpha ||
+                batch.settings.shadow_cascades != draw.settings.shadow_cascades) {
+                self.cached_batch_count = -1
+            }
             batch.reset(draw, draw_index)
         } else {
             self.batches.append(Batch(draw, draw_index))
@@ -1342,8 +1353,50 @@ package class Renderer {
         }
     }
 
+    // A fixed atlas survives camera motion. Cascades also cull by camera
+    // distance, and Canvas masks may change without a new mesh revision.
+    private func reuse_shadow_atlas() bool {
+        var reusable = self.shadow_texture != null && self.cached_batch_count == self.active_batches &&
+            self.cached_faces.count() == self.shadows.face_count()
+        self.cached_batch_count = -1
+        var index = 0
+        while index < self.active_batches {
+            var batch = self.batches[index]
+            if batch.settings.casts_shadows {
+                if batch.settings.canvas_panel { return false }
+                if batch.models_changed { reusable = false }
+            }
+            index++
+        }
+        index = 0
+        for face in self.shadows.all_faces() {
+            if face.split_far > 0.0 { return false }
+            if reusable {
+                let old = self.cached_faces[index]
+                if old.point != face.point || old.face_index != face.face_index ||
+                    old.atlas_rect.x != face.atlas_rect.x || old.atlas_rect.z != face.atlas_rect.z ||
+                    old.atlas_rect.w != face.atlas_rect.w ||
+                    old.light_position_range.w != face.light_position_range.w ||
+                    !same_matrix(old.view_projection, face.view_projection) {
+                    reusable = false
+                }
+            }
+            index++
+        }
+        self.cached_batch_count = self.active_batches
+        if !reusable {
+            self.cached_faces.clear()
+            for face in self.shadows.all_faces() { self.cached_faces.append(face) }
+        }
+        return reusable
+    }
+
     private func render_shadows(device:@GPU.Device, panels:&CanvasPanels) {
-        if self.shadows.face_count() == 0 { return }
+        if self.shadows.face_count() == 0 {
+            self.cached_batch_count = -1
+            return
+        }
+        if self.cache_shadows && self.reuse_shadow_atlas() { return }
         var panel_shadow_passes = 0
         self.ensure_shadow_resources(device, Shadows.atlas_size())
         if let texture = self.shadow_texture {
@@ -1357,11 +1410,11 @@ package class Renderer {
                 depth_store:GPU.Store.preserve,
                 cycle:false
             ))
-            let tile = self.shadow_atlas_size / self.shadows.grid()
+            let extent = self.shadow_atlas_size as float
             for face in self.shadows.all_faces() {
-                let slot = face.face_index + self.shadows.first_face(face.light_index)
-                let x = (slot % self.shadows.grid()) * tile
-                let y = (slot / self.shadows.grid()) * tile
+                let tile = (face.atlas_rect.x * extent) as int
+                let x = (face.atlas_rect.z * extent) as int
+                let y = (face.atlas_rect.w * extent) as int
                 pass.viewport(x as float, y as float, tile as float, tile as float)
                 pass.scissor(x, y, tile, tile)
                 var shadow_matrix = Packing.matrix(face.view_projection)
@@ -1770,6 +1823,7 @@ package class Renderer {
     ) {
         let revision = catalog.revision(handle)
         if cache.revision == revision { return }
+        self.cached_batch_count = -1
         let mesh = catalog.snapshot(handle)
         cache.local_radius = geometry_radius(mesh)
         let vertex_count = mesh.vertex_count() * 48

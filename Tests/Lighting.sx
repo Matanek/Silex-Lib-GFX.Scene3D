@@ -89,3 +89,41 @@ test "world anchored sun keeps the same shadow texels as the camera moves and tu
     assert(shadows.face_count() == 1)
     assert(Batches.same_matrix(initial, shadows.all_faces()[0].view_projection))
 }
+
+test "pack short range point shadows below a fixed sun regardless of light order" {
+    var world = ECS.World()
+    var i = 0
+    while i < 7 {
+        world.spawn(ECS.EntityRecipe()
+            ..with(Scene3D.Transform(position:Math.Vec3(i as float, 0.0, 0.0)))
+            ..with(Scene3D.PointLight(radius:0.4)..falloff = 7.0))
+        if i == 2 {
+            world.spawn(ECS.EntityRecipe()..with(Scene3D.SunLight()
+                ..shadow_follows_camera = false ..shadow_size = Math.Vec2(144.0)))
+        }
+        i++
+    }
+    var lighting = Frame()
+    lighting.rebuild(world)
+    var shadows = Shadows.Frame()
+    shadows.rebuild(lighting, null)
+    assert(shadows.face_count() == 43)
+    let extent = Shadows.atlas_size() as float
+    var index = 0
+    for face in shadows.all_faces() {
+        let rect = face.atlas_rect
+        assert(rect.z >= 0.0 && rect.w >= 0.0)
+        assert(rect.z + rect.x <= 1.0 && rect.w + rect.y <= 1.0)
+        assert(rect.x * extent == shadows.resolution(face.light_index) as float)
+        if face.point { assert(rect.x * extent >= 256.0) }
+        else { assert(rect.x * extent >= 7168.0) }
+        var previous = 0
+        while previous < index {
+            let other = shadows.all_faces()[previous].atlas_rect
+            assert(rect.z + rect.x <= other.z || other.z + other.x <= rect.z ||
+                rect.w + rect.y <= other.w || other.w + other.y <= rect.w)
+            previous++
+        }
+        index++
+    }
+}

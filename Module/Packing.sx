@@ -6,7 +6,6 @@ use GFX.Scene3D.Lighting.Frame as LightingFrame
 use GFX.Scene3D.Lighting.Kind as LightKind
 use GFX.Scene3D.Material
 use GFX.Scene3D.Shadows.Frame as ShadowFrame
-use GFX.Scene3D.Shadows
 use GFX.Scene3D.Skybox.Skybox
 use GFX.Scene3D.ToneMapping
 use Interop.C
@@ -281,7 +280,7 @@ func refresh_shadows(
         write_float(
             address,
             light_index * 16 + 8,
-            1.0 / (Shadows.atlas_size() / frame.grid()) as float
+            1.0 / frame.resolution(light_index) as float
         )
         write_float(address, light_index * 16 + 12, light.shadow.normal_offset)
         write_float(address, 256 + light_index * 16, frame.sample_base(light_index) as float)

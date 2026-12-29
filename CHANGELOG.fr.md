@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Les petites lumières ponctuelles partagent plus efficacement l’atlas avec un soleil fixe. L’option `cache_shadows` du plugin permet de réutiliser les ombres inchangées.
+
 - Les pipelines de la caméra et du SSAO utilisent désormais le format de profondeur choisi dans GFX.Rendering.
 
 - Ajout de la vue isolée `AmbientOcclusion3D.visualize`. Le SSAO utilise les normales des triangles et un filtre qui tient compte de la profondeur pour limiter les bandes dans les angles.

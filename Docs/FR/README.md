@@ -239,6 +239,20 @@ colinéaires sont refusés explicitement ; utiliser `CanvasPanel` pour ces cas. 
 crée ni extrusion ni bevel. `CanvasPanel` conserve le découpage rectangulaire
 et les effets des couches via le compositeur de surfaces Scene2D.
 
+## Ombres fixes et lumières ponctuelles
+
+Lorsqu’un seul soleil fixe partage l’atlas avec des lumières ponctuelles,
+le moteur dimensionne leurs six faces selon la plus grande portée et la
+largeur de la zone solaire. Il les range sous la carte du soleil si cette
+disposition lui donne plus de pixels que la grille uniforme.
+
+`Scene3D.Plugin(cache_shadows:true)` permet de réutiliser l’atlas entre
+les images. Le moteur le recalcule quand les projections lumineuses, les
+maillages ou les transformations des objets qui projettent les ombres
+changent. Les cascades liées à la caméra et les panneaux Canvas projetant
+des ombres empêchent cette réutilisation. Le cache est désactivé par défaut.
+Lorsqu’il est réutilisé, les compteurs d’ombres indiquent zéro dessin.
+
 ## Ombres solaires ajustées à la caméra
 
 Un `SunLight` avec `shadow_follows_camera` répartit l’atlas sur quatre cascades

@@ -19,6 +19,8 @@ use GFX.Scene3D.Transform
 use GFX.Window
 
 public struct Plugin:PluginProtocol {
+    var cache_shadows:bool = false
+
     func id() str { return "GFX.Scene3D.Plugin" }
 
     func build(host:&Application) {
@@ -37,7 +39,7 @@ public struct Plugin:PluginProtocol {
         if !host.resources().has<AmbientOcclusion>() { host.add_resource(AmbientOcclusion()) }
         if !host.resources().has<ToneMapping>() { host.add_resource(ToneMapping.aces()) }
         if !host.resources().has<CanvasPanels>() { host.add_resource(CanvasPanels()) }
-        host.add_resource(Renderer())
+        host.add_resource(Renderer(cache_shadows:self.cache_shadows))
         {
             var resources = host.resources()
             var rendering = resources.get_mut<Rendering.Renderer>()

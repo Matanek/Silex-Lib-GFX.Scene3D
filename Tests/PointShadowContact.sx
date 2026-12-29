@@ -200,3 +200,95 @@ test "keep a point-lit plane free of self shadows at grazing incidence and cube 
     application.add_after_system(Application.Schedule.render, inspect_lit_plane)
     assert(application.run() == 0)
 }
+
+func create_steps(world:&ECS.World, meshes:&Scene3D.Meshes) {
+    world.spawn(ECS.EntityRecipe()
+        ..with(Scene3D.Transform(position:Math.Vec3(0.0, 3.0, 0.0),
+            rotation:Math.Quat.angle_axis(Math.radians(-90.0), Math.Vec3.right())))
+        ..with(Scene3D.Camera(vertical_fov:1.176)))
+    let box = meshes.add(Scene3D.Geometry.Cube.make())
+    world.spawn(ECS.EntityRecipe()
+        ..with(Scene3D.Transform(position:Math.Vec3(0.0, -0.25, 0.0), scale:Math.Vec3(2.2, 0.5, 4.0)))
+        ..with(Scene3D.Mesh(box))..with(Scene3D.Material()))
+    world.spawn(ECS.EntityRecipe()
+        ..with(Scene3D.Transform(position:Math.Vec3(0.0, 0.3, 0.0), scale:Math.Vec3(1.6, 0.6, 3.0)))
+        ..with(Scene3D.Mesh(box))..with(Scene3D.Material()))
+    world.spawn(ECS.EntityRecipe()..with(Scene3D.SunLight(intensity:0.01)
+        ..shadow_follows_camera = false ..shadow_size = Math.Vec2(144.0)))
+    world.spawn(ECS.EntityRecipe()
+        ..with(Scene3D.Transform(position:Math.Vec3(0.0, 2.16, 0.0)))
+        ..with(Scene3D.PointLight(radius:0.4, intensity:2.4)..falloff = 7.0))
+}
+
+struct StepProbe {
+    var frame:int = 0
+    var shaded:int = -1
+}
+
+func inspect_steps(world:&ECS.World, device:@GPU.Device, surface:@GPU.Surface,
+    renderer:@Renderer, host:@Rendering.Renderer, probe:&StepProbe, controller:&Application.Controller) {
+    let pixels = read_scene(device, surface, renderer)
+    // The upper edge projects to x=1.0 from the camera, x=1.108 from the light.
+    // Pixel 97 looks at x=1.047 on the lower tread, visible only to the camera.
+    let lower = pixels[(64 * 128 + 97) * 4] as int
+    let upper = pixels[(64 * 128 + 82) * 4] as int
+    print("Step lighting upper=$(upper) lower=$(lower)")
+    let draws = host.stats().shadow_draw_calls()
+    if probe.frame == 0 {
+        assert(draws > 0 && upper > lower + 20)
+        probe.shaded = lower
+    } elif probe.frame == 1 {
+        assert(draws == 0 && lower == probe.shaded)
+        for entity in world.entities() {
+            if world.has<Scene3D.PointLight>(entity) {
+                world.update<Scene3D.Transform>(entity, func(transform:&Scene3D.Transform) {
+                    transform.position.x = 0.6
+                })
+            }
+        }
+    } elif probe.frame == 2 {
+        assert(draws > 0 && lower > probe.shaded + 10)
+        for entity in world.entities() {
+            if world.has<Scene3D.Mesh>(entity) && world.get<Scene3D.Transform>(entity).position.y > 0.0 {
+                world.update<Scene3D.Transform>(entity, func(transform:&Scene3D.Transform) {
+                    transform.position.x = 0.01
+                })
+            }
+        }
+    } elif probe.frame == 3 {
+        assert(draws > 0)
+        for entity in world.entities() {
+            if world.has<Scene3D.PointLight>(entity) {
+                world.update<Scene3D.Transform>(entity, func(transform:&Scene3D.Transform) {
+                    transform.position.x = 0.0
+                })
+            }
+        }
+    } elif probe.frame == 4 {
+        assert(draws > 0 && lower == probe.shaded)
+        for entity in world.entities() {
+            if world.has<Scene3D.Mesh>(entity) {
+                world.update<Scene3D.Mesh>(entity, func(mesh:&Scene3D.Mesh) {
+                    mesh.casts_shadows = false
+                })
+            }
+        }
+    } else {
+        assert(lower > probe.shaded + 10)
+        controller.stop()
+    }
+    probe.frame++
+}
+
+test "an upper step blocks a torch on the lower tread with a fixed sun" {
+    var application = Application()
+    application.add_plugin(WindowPlugin(WindowPlugin.Settings()
+        ..width = 128 ..height = 128 ..hidden = true))
+    application.add_plugin(Rendering.Plugin(Rendering.Plugin.Settings(
+        antialiasing:Rendering.Antialiasing.none, presentation:false)))
+    application.add_plugin(Scene3D.Plugin(cache_shadows:true))
+    application.add_resource(StepProbe())
+    application.add_system(Application.Schedule.startup, create_steps)
+    application.add_after_system(Application.Schedule.render, inspect_steps)
+    assert(application.run() == 0)
+}

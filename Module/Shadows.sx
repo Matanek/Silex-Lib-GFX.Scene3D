@@ -34,6 +34,8 @@ class Frame {
     private var sample_bases:int[]
     private var face_counts:int[]
     private var atlas_grid:int
+    private var point_tile:int = 0
+    private var sun_tile:int = 0
     private var projected_face_count:int
     private var camera_forward:Math.Vec3
 
@@ -49,7 +51,11 @@ class Frame {
 
     func all_faces() @Face[..] { return @self.faces[0:self.faces.count()] }
     func face_count() int { return self.faces.count() }
-    func grid() int { return self.atlas_grid }
+    func resolution(light_index:int) int {
+        let first = self.first_face(light_index)
+        if first < 0 { return atlas_size() }
+        return (self.faces[first].atlas_rect.x * atlas_size() as float) as int
+    }
     func forward() Math.Vec3 { return self.camera_forward }
 
     func first_face(light_index:int) int {
@@ -78,9 +84,16 @@ class Frame {
             self.camera_forward = view.rotation.rotate(Math.Vec3.front()).normalized()
         }
         var projected_baseline = 0
+        var sun_width = 0.0
+        var point_diameter = 0.0
         for light in lighting.all() {
             if light.shadow.enabled && light.kind != LightKind.point {
                 projected_baseline++
+                if light.kind == LightKind.sun && !light.shadow_follows_camera {
+                    sun_width = Math.min(light.shadow_size.x, light.shadow_size.y)
+                }
+            } elif light.shadow.enabled {
+                point_diameter = Math.max(point_diameter, 2.0 * light.reach)
             }
         }
         var cascade_budget = 16 - projected_baseline
@@ -107,6 +120,21 @@ class Frame {
         }
         self.atlas_grid = 1
         while self.atlas_grid * self.atlas_grid < total { self.atlas_grid++ }
+        // With one fixed sun, match the point faces to its world texel density.
+        // Pack them in rows below the sun only when this improves its resolution.
+        self.point_tile = 0
+        self.sun_tile = 0
+        if projected_baseline == 1 && sun_width > point_diameter && point_diameter > 0.0 {
+            let size = atlas_size()
+            let tile = Math.max(4.0, Math.ceil(point_diameter / sun_width * size as float / 64.0)) as int * 64
+            let columns = size / tile
+            let rows = (total - 1 + columns - 1) / columns
+            let available = size - rows * tile
+            if available > size / self.atlas_grid {
+                self.point_tile = tile
+                self.sun_tile = available
+            }
+        }
         var light_index = 0
         for light in lighting.all() {
             let count = self.face_counts[light_index]
@@ -317,11 +345,23 @@ class Frame {
         split_far:float
     ) {
         let slot = self.faces.count()
-        let column = slot % self.atlas_grid
-        let row = slot / self.atlas_grid
-        // The renderer uses integer pixel viewports; 8192 is not divisible by
-        // every atlas grid (notably the 3x3 grid for one point light).
-        let scale = (atlas_size() / self.atlas_grid) as float / atlas_size() as float
+        var tile = atlas_size() / self.atlas_grid
+        var x = (slot % self.atlas_grid) * tile
+        var y = (slot / self.atlas_grid) * tile
+        if self.sun_tile > 0 {
+            tile = self.sun_tile
+            x = 0
+            y = 0
+            if point {
+                tile = self.point_tile
+                let columns = atlas_size() / tile
+                let index = slot - self.projected_face_count
+                x = (index % columns) * tile
+                y = self.sun_tile + (index / columns) * tile
+            }
+        }
+        let extent = atlas_size() as float
+        let scale = tile as float / extent
         var projected_index = -1
         if !point { projected_index = self.projected_face_count }
         self.faces.append(Face(
@@ -332,8 +372,8 @@ class Frame {
             atlas_rect:Math.Vec4(
                 scale,
                 scale,
-                column as float * scale,
-                row as float * scale
+                x as float / extent,
+                y as float / extent
             ),
             point:point,
             light_position_range:light_position_range,
