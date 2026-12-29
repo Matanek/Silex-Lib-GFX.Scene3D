@@ -337,17 +337,6 @@ float projector_attenuation(LightData light, float3 delta) {
     return depth * boundary(radius - radial, softness * radius);
 }
 
-int point_shadow_face(float3 direction) {
-    const float3 absoluteDirection = abs(direction);
-    if (absoluteDirection.x >= absoluteDirection.y && absoluteDirection.x >= absoluteDirection.z) {
-        return direction.x >= 0.0 ? 0 : 1;
-    }
-    if (absoluteDirection.y >= absoluteDirection.x && absoluteDirection.y >= absoluteDirection.z) {
-        return direction.y >= 0.0 ? 2 : 3;
-    }
-    return direction.z >= 0.0 ? 4 : 5;
-}
-
 float2 point_shadow_uv_for_face(float3 direction, int face) {
     const float3 sampleDirection = normalize(direction);
     const float3 absoluteDirection = abs(sampleDirection);
@@ -562,7 +551,7 @@ float point_face_shadow(
     }
     const float radius = texel * (0.75 + softness * 1.5);
     float visibility = 0.0;
-    [unroll]
+    [loop]
     for (int sampleIndex = 0; sampleIndex < 16; ++sampleIndex) {
         visibility += point_shadow_compare(
             uv + shadowPoissonDisk[sampleIndex] * radius,
@@ -653,36 +642,13 @@ float shadow_visibility(
             0.05
         );
         const float adjacentThreshold = dominant * (1.0 - seamWidth);
-        const int dominantFace = point_shadow_face(toFragment);
-        float visibility = point_face_shadow(
-            toFragment,
-            dominantFace,
-            firstFace,
-            receiverPlane,
-            bias,
-            texel,
-            softness
-        );
-        // Both samples come from the valid 91-degree overlap. Preserve an
-        // occluder reported by either face; choosing the brightest sample
-        // leaks light as a thin line along cubemap seams.
-        if (dominantFace != 0 && dominantFace != 1
-            && absoluteDirection.x >= adjacentThreshold) {
-            const int face = toFragment.x >= 0.0 ? 0 : 1;
-            visibility = min(visibility, point_face_shadow(
-                toFragment, face, firstFace, receiverPlane, bias, texel, softness
-            ));
-        }
-        if (dominantFace != 2 && dominantFace != 3
-            && absoluteDirection.y >= adjacentThreshold) {
-            const int face = toFragment.y >= 0.0 ? 2 : 3;
-            visibility = min(visibility, point_face_shadow(
-                toFragment, face, firstFace, receiverPlane, bias, texel, softness
-            ));
-        }
-        if (dominantFace != 4 && dominantFace != 5
-            && absoluteDirection.z >= adjacentThreshold) {
-            const int face = toFragment.z >= 0.0 ? 4 : 5;
+        // A single face lookup path also handles all valid seam neighbours.
+        // Keep the darkest result in the 91-degree overlap to avoid leaks.
+        float visibility = 1.0;
+        [loop]
+        for (int axis = 0; axis < 3; ++axis) {
+            if (absoluteDirection[axis] < adjacentThreshold) continue;
+            const int face = axis * 2 + (toFragment[axis] >= 0.0 ? 0 : 1);
             visibility = min(visibility, point_face_shadow(
                 toFragment, face, firstFace, receiverPlane, bias, texel, softness
             ));
@@ -824,7 +790,7 @@ float3 tone_map(float3 color) {
     );
 }
 
-float4 fragment_main(VertexOutput input, bool frontFace : SV_IsFrontFace) : SV_Target0 {
+float4 shade_surface(VertexOutput input, bool frontFace, bool allowClip) {
     const float2 albedoUv = transformed_uv(
         input.uv,
         albedoTransform,
@@ -839,7 +805,7 @@ float4 fragment_main(VertexOutput input, bool frontFace : SV_IsFrontFace) : SV_T
     }
     const float4 surfaceColor = input.color * sampledAlbedo;
     const float alphaMode = materialSettings.x;
-    if (alphaMode > 0.5 && alphaMode < 1.5) {
+    if (allowClip && alphaMode > 0.5 && alphaMode < 1.5) {
         clip(surfaceColor.a - materialSettings.y);
     }
     float alpha = surfaceColor.a;
@@ -914,7 +880,19 @@ float4 fragment_main(VertexOutput input, bool frontFace : SV_IsFrontFace) : SV_T
         roughness
     ) * occlusion;
     const int count = min((int)lightingSettings.x, 16);
-    for (int index = 0; index < count; ++index) {
+    // Build the cheap reach mask separately from the divergent shadow loop.
+    uint mask = (1u << count) - 1u;
+    [unroll]
+    for (int slot = 0; slot < 16; ++slot) {
+        if (slot < count && lights[slot].colorType.w == 1.0) {
+            const float3 delta = lights[slot].positionReach.xyz - input.worldPosition;
+            const float reach = lights[slot].positionReach.w + 0.0001;
+            if (dot(delta, delta) > reach * reach) mask &= ~(1u << slot);
+        }
+    }
+    while (mask != 0u) {
+        const int index = firstbitlow(mask);
+        mask &= mask - 1u;
         color += evaluate_light(
             index,
             lights[index],
@@ -939,4 +917,14 @@ float4 fragment_main(VertexOutput input, bool frontFace : SV_IsFrontFace) : SV_T
         canvasPanel && alphaMode > 1.5 ? mapped * alpha : mapped,
         alpha
     );
+}
+
+// Opaque geometry never discards. Let the GPU reject hidden fragments before
+// running the material, lighting and shadow calculations.
+float4 opaque_main(VertexOutput input, bool frontFace : SV_IsFrontFace) : SV_Target0 {
+    return shade_surface(input, frontFace, false);
+}
+
+float4 fragment_main(VertexOutput input, bool frontFace : SV_IsFrontFace) : SV_Target0 {
+    return shade_surface(input, frontFace, true);
 }

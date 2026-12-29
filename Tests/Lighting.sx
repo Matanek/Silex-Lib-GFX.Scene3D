@@ -1,3 +1,5 @@
+use GFX.Scene3D.Batches
+use GFX.Scene3D.Shadows
 use GFX.Color
 use GFX.ECS
 use GFX.Scene3D
@@ -64,4 +66,26 @@ test "keep default projected shadows attached to contact edges" {
     assert(sun.softness == 0.65)
     assert(projector.bias == 0.00045)
     assert(projector.normal_offset == 0.0005)
+}
+
+test "world anchored sun keeps the same shadow texels as the camera moves and turns" {
+    var world = ECS.World()
+    world.spawn(ECS.EntityRecipe()
+        ..with(Scene3D.SunLight(direction:Math.Vec3(-0.65, -0.85, -0.42))
+            ..shadow_follows_camera = false
+            ..shadow_size = Math.Vec2(144.0)
+            ..shadow_depth = 160.0))
+    var lighting = Frame()
+    lighting.rebuild(world)
+    var shadows = Shadows.Frame()
+    shadows.rebuild(lighting, Shadows.CameraView(
+        position:Math.Vec3(0.0, 1.6, 8.0), rotation:Math.Quat(),
+        vertical_fov:1.3, near_plane:0.05, far_plane:180.0, aspect_ratio:1.78))
+    assert(shadows.face_count() == 1)
+    let initial = shadows.all_faces()[0].view_projection
+    shadows.rebuild(lighting, Shadows.CameraView(
+        position:Math.Vec3(7.0, -3.4, -39.0), rotation:Math.Quat.angle_axis(2.0, Math.Vec3.up()),
+        vertical_fov:1.4, near_plane:0.05, far_plane:180.0, aspect_ratio:1.78))
+    assert(shadows.face_count() == 1)
+    assert(Batches.same_matrix(initial, shadows.all_faces()[0].view_projection))
 }

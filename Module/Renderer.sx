@@ -106,6 +106,8 @@ struct SpriteAxes {
 
 package class Renderer {
     private var pipeline:GPU.GraphicsPipeline? = null
+    private var masked_pipeline:GPU.GraphicsPipeline? = null
+    private var masked_double_sided_pipeline:GPU.GraphicsPipeline? = null
     private var double_sided_pipeline:GPU.GraphicsPipeline? = null
     private var transparent_pipeline:GPU.GraphicsPipeline? = null
     private var transparent_double_sided_pipeline:GPU.GraphicsPipeline? = null
@@ -209,6 +211,8 @@ package class Renderer {
         self.shadow_depth_format = best_shadow_depth_format(device)
         self.pipeline = forward_pipeline(device, surface, false, false, samples)
         self.double_sided_pipeline = forward_pipeline(device, surface, true, false, samples)
+        self.masked_pipeline = forward_pipeline(device, surface, false, false, samples, masked:true)
+        self.masked_double_sided_pipeline = forward_pipeline(device, surface, true, false, samples, masked:true)
         self.transparent_pipeline = forward_pipeline(device, surface, false, true, samples)
         self.transparent_double_sided_pipeline = forward_pipeline(
             device,
@@ -1259,7 +1263,7 @@ package class Renderer {
                                 if let instances = batch.instances {
                                     pass.vertex_buffer(0, vertices)
                                     pass.index_buffer(indices, GPU.IndexType.thirty_two_bits)
-                                    if !face.point && batch.active_chunks > 0 {
+                                    if batch.active_chunks > 0 {
                                         var chunk_index = 0
                                         while chunk_index < batch.active_chunks {
                                             var chunk = batch.chunks[chunk_index]
@@ -1287,7 +1291,7 @@ package class Renderer {
                                             }
                                             chunk_index++
                                         }
-                                    } else if face.point || self.shadow_bounds_relevant(
+                                    } else if self.shadow_bounds_relevant(
                                         batch.settings,
                                         batch.center,
                                         batch.radius,
@@ -1397,6 +1401,10 @@ package class Renderer {
                 return self.transparent_double_sided_pipeline
             }
             return self.transparent_pipeline
+        }
+        if settings.alpha == GFX.Scene3D.Material.AlphaMode.mask {
+            if settings.double_sided { return self.masked_double_sided_pipeline }
+            return self.masked_pipeline
         }
         if settings.double_sided { return self.double_sided_pipeline }
         return self.pipeline
@@ -1859,7 +1867,8 @@ local func forward_pipeline(
     double_sided:bool,
     transparent:bool,
     samples:GPU.Samples,
-    premultiplied:bool = false
+    premultiplied:bool = false,
+    masked:bool = false
 ) GPU.GraphicsPipeline {
     var cull = GPU.Cull.back
     if double_sided { cull = GPU.Cull.none }
@@ -1887,8 +1896,12 @@ local func forward_pipeline(
         name = "GFX.Scene3D transparent double-sided meshes"
     }
     if premultiplied { name = "GFX.Scene3D premultiplied Canvas panels" }
+    var shader = GPU.ShaderProgram.hlsl(file:"../Shaders/Forward.hlsl")
+    if !masked && !transparent {
+        shader = GPU.ShaderProgram.hlsl(file:"../Shaders/Forward.hlsl", fragment:"opaque_main")
+    }
     return device.graphics_pipeline(
-        GPU.ShaderProgram.hlsl(file:"../Shaders/Forward.hlsl"),
+        shader,
         GPU.GraphicsPipelineSettings(
             vertex_buffers:mesh_buffers(),
             attributes:mesh_attributes(),

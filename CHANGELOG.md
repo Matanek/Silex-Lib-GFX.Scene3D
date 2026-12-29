@@ -1,5 +1,9 @@
 # Changelog
 
+## [Unreleased]
+
+- Point shadows cull batches and spatial chunks against each face. Forward shading skips out-of-range point lights and uses a separate opaque path without alpha clipping. Submission statistics may change.
+
 ## [0.5.0] - 2026-12-27
 
 - A model instance can release the entities and assets created during instantiation.
