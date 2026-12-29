@@ -401,6 +401,12 @@ Sur les surfaces éclairées, `haze_density`, en unités de monde inverses,
 donne une transmission de `exp(-(densité * distance)²)`. Les trois réglages
 valent zéro par défaut.
 
+Une valeur positive de `Skybox.sun_scattering`, en unités de monde inverses,
+diffuse la lumière solaire entre la caméra et les surfaces opaques ou masquées
+qui utilisent l’éclairage. Le calcul prélève 32 échantillons par rayon sur
+une carte d’ombres orthographique unique. Il ignore les soleils sans ombres
+ou à cascades. La valeur par défaut est zéro.
+
 ## Variations de surface et feuillage
 
 `Material.mottling` fait varier la couleur de base à trois échelles en

@@ -227,7 +227,7 @@ func refresh_lighting(bytes:&str, frame:@LightingFrame, skybox:Skybox) {
     ensure_storage(bytes, 1488)
     let address = C.address_bits(C.mutable_string_pointer(bytes))
     write_color(address, 0, frame.ambient())
-    write_vec4(address, 16, Math.Vec4(frame.count() as float, 0.0, 0.0, 0.0))
+    write_vec4(address, 16, Math.Vec4(frame.count() as float, skybox.sun_scattering, 0.0, 0.0))
     var index = 0
     for light in frame.all() {
         let offset = 32 + index * 80

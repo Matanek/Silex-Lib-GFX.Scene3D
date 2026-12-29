@@ -778,6 +778,31 @@ float3 evaluate_light(
         light.directionIntensity.w * attenuation * visibility;
 }
 
+// Single scattering along the visible segment. For a single orthographic
+// sun map the ray is affine in atlas space, so project only its endpoints.
+float3 sun_scattering(int slot, float3 position, float3 viewDirection) {
+    if (shadowSettings[slot].x < 0.5 || shadowSlots[slot].y != 1.0) return 0.0;
+    int face = (int)shadowSlots[slot].x;
+    float3 start = mul(shadowMatrices[face], float4(cameraPosition.xyz, 1.0)).xyz;
+    float3 end = mul(shadowMatrices[face], float4(position, 1.0)).xyz;
+    float3 stepRay = (end - start) / 32.0;
+    float visibility = 0.0;
+    [loop]
+    for (int i = 0; i < 32; ++i) {
+        float3 ndc = start + stepRay * (i + 0.5);
+        float2 uv = ndc.xy * float2(0.5, -0.5) + 0.5;
+        if (all(saturate(uv) == uv) && ndc.z >= 0.0 && ndc.z <= 1.0) {
+            visibility += atlas_shadow_compare(uv, shadowAtlasRects[face],
+                shadowSettings[slot].z, ndc.z);
+        }
+    }
+    float mu = saturate(dot(viewDirection, normalize(lights[slot].directionIntensity.xyz)));
+    float phase = 0.25 + 0.75 * mu * mu * mu;
+    float depth = lightingSettings.y * length(cameraPosition.xyz - position);
+    return lights[slot].colorType.rgb * lights[slot].directionIntensity.w
+        * (1.0 - exp(-depth)) * phase * (visibility / 32.0);
+}
+
 float3 tone_map(float3 color) {
     color = max(color, 0.0) * exp2(toneMappingSettings.y);
     if (toneMappingSettings.x < 0.5) return saturate(color);
@@ -951,6 +976,10 @@ float4 shade_surface(VertexOutput input, bool frontFace, bool allowClip, bool ss
     while (mask != 0u) {
         const int index = firstbitlow(mask);
         mask &= mask - 1u;
+        if (lightingSettings.y > 0.0 && environmentSunShape.z > 0.5 &&
+            lights[index].colorType.w < 0.5 && materialSettings.x < 1.5) {
+            color += sun_scattering(index, input.worldPosition, viewDirection);
+        }
         color += evaluate_light(
             index,
             lights[index],

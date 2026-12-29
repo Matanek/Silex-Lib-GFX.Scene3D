@@ -210,3 +210,47 @@ func main() {
     check_surface()
     print("Sun shadows: contact edge and unoccluded faces verified")
 }
+
+func create_beams(world:&ECS.World, meshes:&Scene3D.Meshes) {
+    world.spawn(ECS.EntityRecipe()
+        ..with(Scene3D.Transform(position:Math.Vec3(0.0, 0.0, 5.0)))
+        ..with(Scene3D.Camera(vertical_fov:0.6)))
+    let wall = meshes.add(Scene3D.Geometry.Cube.make(Math.Vec3(6.0, 6.0, 0.1)))
+    world.spawn(ECS.EntityRecipe()
+        ..with(Scene3D.Transform())
+        ..with(Scene3D.Mesh(wall, casts_shadows:false))
+        ..with(Scene3D.Material(albedo:Color.black())))
+    // A roof covers the entire left half of the viewing frustum.
+    let roof = meshes.add(Scene3D.Geometry.Cube.make(Math.Vec3(6.0, 0.2, 10.0)))
+    world.spawn(ECS.EntityRecipe()
+        ..with(Scene3D.Transform(position:Math.Vec3(-3.0, 3.0, 2.5)))
+        ..with(Scene3D.Mesh(roof)))
+    world.spawn(ECS.EntityRecipe()
+        ..with(Scene3D.Transform())
+        ..with(Scene3D.SunLight(direction:Math.Vec3(0.0, -1.0, 0.0), intensity:3.0)
+            ..shadow_follows_camera = false))
+}
+
+func inspect_beams(device:@GPU.Device, surface:@GPU.Surface,
+    renderer:@Renderer, controller:&Application.Controller) {
+    let pixels = read_scene(device, surface, renderer)
+    let shaded = pixels[(64 * 128 + 24) * 4] as int
+    let exposed = pixels[(64 * 128 + 104) * 4] as int
+    print("Sun scattering under roof=$(shaded), open sky=$(exposed)")
+    assert(exposed > shaded + 30)
+    controller.stop()
+}
+
+test "roof blocks sunlight scattered between the camera and a dark wall" {
+    var application = Application()
+    application.add_plugin(WindowPlugin(WindowPlugin.Settings()
+        ..width = 128 ..height = 128 ..hidden = true))
+    application.add_plugin(Rendering.Plugin(Rendering.Plugin.Settings(
+        antialiasing:Rendering.Antialiasing.none, presentation:false)))
+    application.add_plugin(Scene3D.Plugin())
+    application.add_resource(Scene3D.Skybox.procedural(Scene3D.ProceduralSky.afternoon())
+        ..sun_scattering = 0.05)
+    application.add_system(Application.Schedule.startup, create_beams)
+    application.add_after_system(Application.Schedule.render, inspect_beams)
+    assert(application.run() == 0)
+}

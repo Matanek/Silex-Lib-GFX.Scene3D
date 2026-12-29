@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Optional single scattering uses the sun shadow map along the camera ray.
+
 - Materials support world-space mottling and diffuse translucency for foliage.
 
 - Added an afternoon sky, drifting cloud controls and distance haze on lit surfaces.

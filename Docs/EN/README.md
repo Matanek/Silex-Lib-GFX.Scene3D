@@ -473,6 +473,11 @@ animate the background. Clouds do not cast shadows. On lit meshes,
 `haze_density` in inverse world units gives a transmittance of
 `exp(-(density * distance)²)`. All three controls default to zero.
 
+Set `Skybox.sun_scattering` to a positive inverse length to scatter direct
+sunlight between the camera and lit opaque or masked geometry. The effect
+samples a single orthographic shadow map 32 times per ray. It skips cascaded
+and unshadowed suns. The default is zero.
+
 ## Surface variation and foliage
 
 `Material.mottling` varies the base colour at three scales in world space.

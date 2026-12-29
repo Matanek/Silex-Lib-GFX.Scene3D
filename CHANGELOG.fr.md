@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- La diffusion solaire optionnelle tient compte des obstacles entre le soleil et les points traversés par le regard.
+
 - Les matériaux acceptent des variations de couleur en coordonnées monde et une transmission diffuse pour le feuillage.
 
 - Ajout du ciel d’après-midi, de nuages animables et de brume sur les surfaces éclairées.
