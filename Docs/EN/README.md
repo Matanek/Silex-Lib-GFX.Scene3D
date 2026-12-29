@@ -386,6 +386,13 @@ Compatible generated entities are picked up by automatic batching. A seed
 always reproduces the same placements and variations. An impossible exclusion
 can yield fewer transforms than requested after bounded placement attempts.
 
+## Depth precision
+
+Scene3D uses the depth format configured in `Rendering.Plugin.Settings` for
+camera rendering and the SSAO depth test. For large scenes,
+`depth_format:GPU.TextureFormat.depth32_float` reduces depth conflicts between
+distant surfaces. Shadow maps retain their own format.
+
 ## Ambient occlusion
 
 The plugin installs the `Resources.AmbientOcclusion3D` resource (also

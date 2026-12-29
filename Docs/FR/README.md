@@ -310,6 +310,13 @@ for transform in rocks.generate() {
 Une exclusion impossible peut produire moins de transforms après un nombre
 borné d’essais. Les placements restent indépendants d’ECS et des assets.
 
+## Précision de la profondeur
+
+Scene3D reprend le format de profondeur configuré dans `Rendering.Plugin.Settings`
+pour le rendu de la caméra et le test de profondeur du SSAO. Pour les grandes
+scènes, `depth_format:GPU.TextureFormat.depth32_float` réduit les conflits entre
+surfaces lointaines. Les cartes d’ombres gardent leur propre format.
+
 ## Occlusion ambiante
 
 Le plugin installe la ressource `Resources.AmbientOcclusion3D` (également

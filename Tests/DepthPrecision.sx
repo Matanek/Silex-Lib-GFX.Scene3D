@@ -1,0 +1,86 @@
+use GFX.Application
+use GFX.Color
+use GFX.ECS
+use GFX.GPU
+use GFX.Rendering
+use GFX.Scene3D
+use GFX.Scene3D.Renderer.Renderer
+use GFX.Window.Plugin as WindowPlugin
+use STD.Math
+
+func read_scene(device:@GPU.Device, surface:@GPU.Surface, renderer:@Renderer) uint8[] {
+    var color = device.texture(GPU.TextureSettings(
+        format:surface.format(), width:128, height:128,
+        usage:GPU.TextureUsage(color_target:true)
+    ))
+    var depth = device.texture(GPU.TextureSettings(
+        format:GPU.TextureFormat.depth32_float, width:128, height:128,
+        usage:GPU.TextureUsage(depth_stencil_target:true)
+    ))
+    var download = device.download_buffer(128 * 128 * 4)
+    var commands = device.commands()
+    var colors:GPU.ColorTarget[] = [GPU.ColorTarget(texture:color, clear:Color.black())]
+    var pass = commands.render(colors, GPU.DepthTarget(texture:depth))
+    pass.viewport(0.0, 0.0, 128.0, 128.0)
+    pass.scissor(0, 0, 128, 128)
+    renderer.draw(pass)
+    pass.finish()
+    var transfer = commands.copy()
+    transfer.download(GPU.TextureRegion(texture:color, width:128, height:128), download, 128, 128)
+    transfer.finish()
+    var completed = commands.submit_and_track()
+    completed.wait()
+    return download.read()
+}
+
+func create_scene(world:&ECS.World, meshes:&Scene3D.Meshes) {
+    world.spawn(ECS.EntityRecipe()
+        ..with(Scene3D.Transform(position:Math.Vec3(0.0, 0.0, 40.0)))
+        ..with(Scene3D.Camera(near_plane:0.05, far_plane:180.0)))
+    let box = meshes.add(Scene3D.Geometry.Cube.make())
+    // Draw the darker surface last. Depth alone must keep it behind the white one.
+    world.spawn(ECS.EntityRecipe()
+        ..with(Scene3D.Transform(scale:Math.Vec3(6.0, 6.0, 1.0)))
+        ..with(Scene3D.Mesh(box))..with(Scene3D.Material.unlit(Color.white())))
+    world.spawn(ECS.EntityRecipe()
+        ..with(Scene3D.Transform(position:Math.Vec3(0.0, 0.0, -0.08), scale:Math.Vec3(6.0, 6.0, 1.0)))
+        ..with(Scene3D.Mesh(box))..with(Scene3D.Material.unlit(Color.black())))
+}
+
+struct Probe {
+    var frame:int = 0
+    var dark:int = 0
+}
+
+func inspect(world:&ECS.World, device:@GPU.Device, surface:@GPU.Surface, renderer:@Renderer,
+    probe:&Probe, controller:&Application.Controller) {
+    let pixels = read_scene(device, surface, renderer)
+    if (pixels[(64 * 128 + 64) * 4] as int) < 128 { probe.dark++ }
+    probe.frame++
+    if probe.frame == 16 {
+        print("Distant rear surface visible in $(probe.dark)/16 frames")
+        assert(probe.dark == 0)
+        controller.stop()
+        return
+    }
+    for entity in world.entities() {
+        if world.has<Scene3D.Camera>(entity) {
+            world.update<Scene3D.Transform>(entity, func(transform:&Scene3D.Transform) {
+                transform.position.z += 0.04
+            })
+        }
+    }
+}
+
+test "distant overlapping surfaces retain their depth order during camera motion" {
+    var application = Application()
+    application.add_plugin(WindowPlugin(WindowPlugin.Settings()
+        ..width = 128 ..height = 128 ..hidden = true))
+    application.add_plugin(Rendering.Plugin(Rendering.Plugin.Settings(
+        antialiasing:Rendering.Antialiasing.none, presentation:false, depth_format:GPU.TextureFormat.depth32_float)))
+    application.add_plugin(Scene3D.Plugin())
+    application.add_resource(Probe())
+    application.add_system(Application.Schedule.startup, create_scene)
+    application.add_after_system(Application.Schedule.render, inspect)
+    assert(application.run() == 0)
+}
