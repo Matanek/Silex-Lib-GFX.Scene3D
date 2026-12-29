@@ -107,6 +107,11 @@ struct SpriteAxes {
 
 package class Renderer {
     private var occlusion:AmbientOcclusion = AmbientOcclusion()
+    private var view_matrix:Math.Mat4 = Math.Mat4.identity()
+    private var orthographic:float = 0.0
+    private var raw_occlusion:GPU.Texture? = null
+    private var occlusion_filter:GPU.GraphicsPipeline? = null
+    private var occlusion_preview:GPU.GraphicsPipeline? = null
     private var focal_pixels:float = 0.0
     private var ambient_map:GPU.Texture? = null
     private var occlusion_pipeline:GPU.GraphicsPipeline? = null
@@ -265,7 +270,8 @@ package class Renderer {
             device, true, true, self.shadow_depth_format
         )
         self.gizmo_pipeline = gizmo_pipeline(device, surface, samples)
-        self.skybox_pipeline = skybox_pipeline(device, surface, samples)
+        self.skybox_pipeline = background_pipeline(device, surface, samples, false)
+        self.occlusion_preview = background_pipeline(device, surface, samples, true)
         self.sprite_pipeline = sprite_pipeline(device, surface, samples)
         if self.grid != null {
             self.grid_pipeline = grid_pipeline(device, surface, samples)
@@ -544,7 +550,7 @@ package class Renderer {
 
     private func uses_occlusion() bool {
         return self.occlusion.enabled && self.occlusion.radius > 0.0 &&
-            self.occlusion.strength > 0.0 && self.camera_ready && self.focal_pixels > 0.0 &&
+            (self.occlusion.strength > 0.0 || self.occlusion.visualize) && self.camera_ready && self.focal_pixels > 0.0 &&
             self.viewport.x > 0.0 && self.viewport.y > 0.0
     }
 
@@ -556,6 +562,10 @@ package class Renderer {
                 GPU.ShaderProgram.hlsl(file:"../Shaders/Occlusion.hlsl"),
                 GPU.GraphicsPipelineSettings(rasterizer:GPU.RasterizerState(cull:GPU.Cull.none),
                     color_targets:targets, name:"GFX.Scene3D ambient occlusion"))
+            self.occlusion_filter = device.graphics_pipeline(
+                GPU.ShaderProgram.hlsl(file:"../Shaders/Occlusion.hlsl", fragment:"filter_main"),
+                GPU.GraphicsPipelineSettings(rasterizer:GPU.RasterizerState(cull:GPU.Cull.none),
+                    color_targets:targets, name:"GFX.Scene3D bilateral SSAO"))
             self.position_pipeline = position_pipeline(device, GPU.Cull.back)
             self.position_double_sided = position_pipeline(device, GPU.Cull.none)
         }
@@ -566,6 +576,10 @@ package class Renderer {
             resize = texture.width() != width || texture.height() != height
         }
         if resize {
+            self.raw_occlusion = device.texture(GPU.TextureSettings(
+                format:GPU.TextureFormat.rg16_float, width:width, height:height,
+                usage:GPU.TextureUsage(sampled:true, color_target:true),
+                name:"GFX.Scene3D raw SSAO"))
             self.ambient_map = device.texture(GPU.TextureSettings(
                 format:GPU.TextureFormat.rg16_float, width:width, height:height,
                 usage:GPU.TextureUsage(sampled:true, color_target:true),
@@ -573,7 +587,7 @@ package class Renderer {
             self.positions = device.texture(GPU.TextureSettings(
                 format:GPU.TextureFormat.rgba16_float, width:width, height:height,
                 usage:GPU.TextureUsage(sampled:true, color_target:true),
-                name:"GFX.Scene3D SSAO positions"))
+                name:"GFX.Scene3D SSAO normals and depth"))
             self.position_depth = device.texture(GPU.TextureSettings(
                 format:GPU.TextureFormat.depth16, width:width, height:height,
                 usage:GPU.TextureUsage(depth_stencil_target:true),
@@ -583,9 +597,9 @@ package class Renderer {
         var colors:GPU.ColorTarget[] = [GPU.ColorTarget(texture:self.positions, clear:Color.transparent())]
         var pass = commands.render(colors, GPU.DepthTarget(texture:self.position_depth))
         var matrix = Packing.matrix(self.view_projection)
-        var eye = Packing.vector(Math.Vec4(self.camera_position, 1.0))
+        var view = Packing.matrix(self.view_matrix)
         pass.vertex_uniform(0, matrix, 64)
-        pass.vertex_uniform(1, eye, 16)
+        pass.vertex_uniform(1, view, 64)
         var index = 0
         while index < self.active_batches {
             var batch = self.batches[index]
@@ -604,14 +618,24 @@ package class Renderer {
         if let pipeline = self.occlusion_pipeline {
             if let positions = self.positions {
                 if let nearest = self.nearest_sampler {
-                    var screen = commands.render(GPU.ColorTarget(texture:self.ambient_map))
+                    var screen = commands.render(GPU.ColorTarget(texture:self.raw_occlusion))
                     screen.bind(pipeline)
                     screen.fragment_sampler(0, positions, nearest)
                     var parameters = Packing.vector(Math.Vec4(self.occlusion.radius,
-                        self.occlusion.strength, self.focal_pixels * 0.5, 0.0))
+                        Math.max(self.occlusion.strength, 0.0), self.focal_pixels * 0.5, self.orthographic))
                     screen.fragment_uniform(0, parameters, 16)
                     screen.draw(3)
                     screen.finish()
+                    if let filter = self.occlusion_filter {
+                        if let raw = self.raw_occlusion {
+                            var filtered = commands.render(GPU.ColorTarget(texture:self.ambient_map))
+                            filtered.bind(filter)
+                            filtered.fragment_sampler(0, raw, nearest)
+                            filtered.fragment_uniform(0, parameters, 16)
+                            filtered.draw(3)
+                            filtered.finish()
+                        }
+                    }
                 }
             }
         }
@@ -634,6 +658,18 @@ package class Renderer {
 
     func draw(pass:@GPU.RenderPass) {
         if !self.camera_ready { return }
+        if self.occlusion.visualize && self.uses_occlusion() {
+            if let pipeline = self.occlusion_preview {
+                if let ambient = self.ambient_map {
+                    if let sampler = self.linear_clamp_sampler {
+                        pass.bind(pipeline)
+                        pass.fragment_sampler(0, ambient, sampler)
+                        pass.draw(3)
+                        return
+                    }
+                }
+            }
+        }
         self.draw_skybox(pass)
         if self.active_batches > 0 {
             var lighting = self.lighting_uniform
@@ -1230,7 +1266,10 @@ package class Renderer {
                 if camera.is_active() && (!selected || camera.render_order() < selected_order) {
                     let transform = world.get<Transform>(entity)
                     let projection = camera.projection(aspect)
-                    self.view_projection = projection.multiply(camera.view(transform))
+                    self.view_matrix = camera.view(transform)
+                    self.view_projection = projection.multiply(self.view_matrix)
+                    self.orthographic = 0.0
+                    if camera.is_orthographic() { self.orthographic = 1.0 }
                     self.focal_pixels = Math.abs(projection.y.y) * pixels.y * 0.5
                     self.camera_position = transform.position
                     self.camera_view = Shadows.CameraView(
@@ -2207,16 +2246,23 @@ local func grid_pipeline(
     )
 }
 
-local func skybox_pipeline(
+local func background_pipeline(
     device:@GPU.Device,
     surface:@GPU.Surface,
-    samples:GPU.Samples
+    samples:GPU.Samples,
+    preview:bool
 ) GPU.GraphicsPipeline {
+    var shader = GPU.ShaderProgram.hlsl(file:"../Shaders/Skybox.hlsl")
+    var label = "GFX.Scene3D skybox"
+    if preview {
+        shader = GPU.ShaderProgram.hlsl(file:"../Shaders/Occlusion.hlsl", fragment:"preview_main")
+        label = "GFX.Scene3D SSAO preview"
+    }
     let targets:GPU.ColorTargetFormat[] = [
         GPU.ColorTargetFormat(format:surface.format())
     ]
     return device.graphics_pipeline(
-        GPU.ShaderProgram.hlsl(file:"../Shaders/Skybox.hlsl"),
+        shader,
         GPU.GraphicsPipelineSettings(
             rasterizer:GPU.RasterizerState(cull:GPU.Cull.none),
             multisample:GPU.MultisampleState(samples:samples),
@@ -2226,7 +2272,7 @@ local func skybox_pipeline(
             ),
             color_targets:targets,
             depth_stencil_format:GPU.TextureFormat.depth16,
-            name:"GFX.Scene3D skybox"
+            name:label
         )
     )
 }

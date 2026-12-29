@@ -394,10 +394,14 @@ The plugin installs the `Resources.AmbientOcclusion3D` resource (also
 or change `enabled` in an update system.
 
 The default `radius` is 0.85 world units and `strength` defaults to 1.
-Setting either to zero skips both passes. The first records visible opaque
-mesh positions at half width and height. The second estimates occlusion with
-16 samples per pixel. Textures are reused between frames. Both passes
-contribute to draw and triangle counts.
+With `enabled:true`, set `visualize` to show the filtered map alone in
+greyscale. White indicates no occlusion. Zero strength gives a white map
+in this view and skips SSAO in normal rendering. Zero radius disables both modes.
+
+Three passes at half width and height record geometric normals and depth
+for opaque meshes, estimate occlusion with 12 samples per pixel and apply
+a depth-aware 3 × 3 filter. Textures are reused between frames. All three
+passes contribute to draw and triangle counts.
 
 The effect modulates ambient and environment lighting alongside the material
 occlusion texture. Direct lights, emission and sky remain unchanged.

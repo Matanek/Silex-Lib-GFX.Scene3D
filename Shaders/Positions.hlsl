@@ -13,12 +13,12 @@ cbuffer Projection : register(b0, space1) {
     float4x4 viewProjection;
 };
 
-cbuffer Eye : register(b1, space1) {
-    float4 cameraPosition;
+cbuffer View : register(b1, space1) {
+    float4x4 view;
 };
 
 struct VertexOutput {
-    float4 relative : TEXCOORD0;
+    float3 eye : TEXCOORD0;
     float4 position : SV_Position;
 };
 
@@ -32,11 +32,13 @@ VertexOutput vertex_main(VertexInput input) {
     ));
     float4 world = mul(model, float4(input.position, 1.0));
     output.position = mul(viewProjection, world);
-    output.relative = float4(world.xyz - cameraPosition.xyz, output.position.w);
+    output.eye = mul(view, world).xyz;
     return output;
 }
 
 float4 fragment_main(VertexOutput input) : SV_Target0 {
-    // Alpha distinguishes occupied pixels from the transparent clear.
-    return input.relative;
+    // Differentiate the original triangle before quantizing the buffer.
+    const float3 plane = cross(ddy(input.eye), ddx(input.eye));
+    const float3 normal = plane * rsqrt(max(dot(plane, plane), 1e-20));
+    return float4(normal, -input.eye.z);
 }

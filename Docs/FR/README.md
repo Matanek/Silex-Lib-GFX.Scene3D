@@ -318,10 +318,15 @@ ajoutez `..add_resource(Resources.AmbientOcclusion3D(enabled:true))` à
 l’application ou modifiez `enabled` dans un système de mise à jour.
 
 Le rayon `radius` vaut 0,85 unité du monde et `strength` vaut 1 par défaut.
-Une valeur nulle pour l’un de ces paramètres désactive les deux passes.
-La première enregistre les positions visibles des maillages opaques à
-demi-résolution sur chaque axe. La seconde estime l’occlusion avec 16
-échantillons par pixel. Les textures sont réutilisées entre les images.
+Avec `enabled:true`, activez `visualize` pour afficher uniquement la carte
+filtrée en niveaux de gris. Le blanc indique une absence d’occlusion.
+Une intensité nulle produit une carte blanche dans cette vue et désactive
+le calcul en rendu normal. Un rayon nul désactive les deux modes.
+
+Trois passes à demi-résolution sur chaque axe enregistrent les normales
+géométriques et la profondeur des maillages opaques, estiment l’occlusion
+avec 12 échantillons par pixel puis la filtrent selon la profondeur sur
+un voisinage de 3 × 3 pixels. Les textures sont réutilisées entre les images.
 Ces passes augmentent les compteurs de dessins et de triangles.
 
 L’effet module la lumière ambiante et celle de l’environnement en complément

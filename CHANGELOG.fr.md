@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Ajout de la vue isolée `AmbientOcclusion3D.visualize`. Le SSAO utilise les normales des triangles et un filtre qui tient compte de la profondeur pour limiter les bandes dans les angles.
+
 - Ajout de l’occlusion ambiante en espace écran, activable à chaud avec la ressource `AmbientOcclusion3D`. Elle est désactivée par défaut.
 
 - Le rendu des ombres ponctuelles élimine les lots hors de chaque face, y compris les groupes spatiaux. Le shader limite les calculs aux lampes à portée et sépare les surfaces opaques des masques alpha. Les statistiques de soumission peuvent donc changer.

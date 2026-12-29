@@ -2,4 +2,5 @@ public struct AmbientOcclusion {
     var enabled:bool = false
     var radius:float = 0.85
     var strength:float = 1.0
+    var visualize:bool = false
 }

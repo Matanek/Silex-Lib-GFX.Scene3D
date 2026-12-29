@@ -34,7 +34,7 @@ func read_scene(device:@GPU.Device, surface:@GPU.Surface, renderer:@Renderer) ui
 }
 
 func create_scene(world:&ECS.World, meshes:&Scene3D.Meshes) {
-    let camera = Scene3D.Camera(near_plane:0.1, far_plane:10.0, vertical_fov:1.176)
+    let camera = Scene3D.Camera(near_plane:0.1, far_plane:180.0, vertical_fov:1.176)
     world.spawn(ECS.EntityRecipe()
         ..with(Scene3D.Transform(position:Math.Vec3(0.0, 3.0, 0.0),
             rotation:Math.Quat.angle_axis(Math.radians(-90.0), Math.Vec3.right())))
@@ -45,7 +45,7 @@ func create_scene(world:&ECS.World, meshes:&Scene3D.Meshes) {
         ..with(Scene3D.Transform(position:Math.Vec3(0.0, 0.15, 0.0), scale:Math.Vec3(1.0, 0.3, 1.0)))
         ..with(Scene3D.Mesh(box))..with(Scene3D.Material()))
     world.spawn(ECS.EntityRecipe()
-        ..with(Scene3D.Transform(position:Math.Vec3(0.0, -0.5, 0.0), scale:Math.Vec3(6.0, 1.0, 6.0)))
+        ..with(Scene3D.Transform(position:Math.Vec3(0.0, -0.5, 0.0), scale:Math.Vec3(400.0, 1.0, 400.0)))
         ..with(Scene3D.Mesh(box))..with(Scene3D.Material()))
 }
 
@@ -54,7 +54,7 @@ struct Probe {
     var reference:int = 0
 }
 
-func inspect(device:@GPU.Device, surface:@GPU.Surface, renderer:@Renderer,
+func inspect(world:&ECS.World, device:@GPU.Device, surface:@GPU.Surface, renderer:@Renderer,
     ao:&Scene3D.AmbientOcclusion, probe:&Probe, controller:&Application.Controller) {
     let pixels = read_scene(device, surface, renderer)
     let open = pixels[(64 * 128 + 116) * 4] as int
@@ -66,7 +66,72 @@ func inspect(device:@GPU.Device, surface:@GPU.Surface, renderer:@Renderer,
         ao.enabled = true
     } elif probe.frame == 1 {
         assert(open == probe.reference && edge < open - 5)
-        ao.enabled = false
+        ao.visualize = true
+    } elif probe.frame == 2 {
+        assert(open == 255 && edge < 250 && pixels[(64 * 128 + 84) * 4 + 1] as int == edge)
+        ao.strength = 0.0
+    } elif probe.frame == 3 {
+        assert(open == 255 && edge == 255)
+        ao.strength = 1.0
+        ao.radius = 0.05
+    } elif probe.frame == 4 {
+        assert(open == 255 && edge == 255)
+        ao.radius = 0.85
+        for entity in world.entities() {
+            if world.has<Scene3D.Camera>(entity) {
+                world.update<Scene3D.Transform>(entity, func(transform:&Scene3D.Transform) {
+                    transform.position = Math.Vec3(60.0, 2.0, 0.0)
+                    transform.rotation = Math.Quat.angle_axis(Math.radians(-38.0), Math.Vec3.right())
+                })
+            }
+        }
+    } elif probe.frame <= 7 {
+        // A single oblique plane must not occlude itself at 2, 8 or 32 units.
+        var y = 40
+        while y < 112 {
+            var x = 20
+            while x < 108 {
+                assert(pixels[(y * 128 + x) * 4] as int == 255)
+                x++
+            }
+            y++
+        }
+        for entity in world.entities() {
+            if world.has<Scene3D.Camera>(entity) {
+                world.update<Scene3D.Transform>(entity, func(transform:&Scene3D.Transform) {
+                    if transform.position.y < 32.0 {
+                        transform.position.y *= 4.0
+                    } else {
+                        transform.position = Math.Vec3(0.0, 2.0, 0.0)
+                        transform.rotation = Math.Quat.angle_axis(Math.radians(-90.0), Math.Vec3.right())
+                    }
+                })
+            }
+        }
+    } elif probe.frame <= 10 {
+        // Follow the same floor/box junction as its projection shrinks.
+        let distances:int[] = [2, 4, 8]
+        let distance = distances[probe.frame - 8]
+        let contact = 64 + 48 / distance
+        var near_sum = 0
+        var far_sum = 0
+        var row = 60
+        while row < 68 {
+            near_sum += pixels[(row * 128 + contact + 2 + 6 / distance) * 4] as int
+            far_sum += pixels[(row * 128 + contact + 2 + 42 / distance) * 4] as int
+            row++
+        }
+        print("SSAO distance=$(distance) near=$(near_sum / 8) far=$(far_sum / 8)")
+        assert(near_sum + 40 < far_sum && far_sum > 8 * 225)
+        for entity in world.entities() {
+            if world.has<Scene3D.Camera>(entity) {
+                world.update<Scene3D.Transform>(entity, func(transform:&Scene3D.Transform) {
+                    transform.position.y *= 2.0
+                    if transform.position.y > 8.0 { transform.position.y = 3.0 }
+                })
+            }
+        }
+        if probe.frame == 10 { ao.enabled = false }
     } else {
         assert(open == probe.reference && edge == open)
         controller.stop()
