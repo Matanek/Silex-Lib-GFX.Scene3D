@@ -386,6 +386,25 @@ Compatible generated entities are picked up by automatic batching. A seed
 always reproduces the same placements and variations. An impossible exclusion
 can yield fewer transforms than requested after bounded placement attempts.
 
+## Ambient occlusion
+
+The plugin installs the `Resources.AmbientOcclusion3D` resource (also
+`Scene3D.AmbientOcclusion`). It is off by default. Add
+`..add_resource(Resources.AmbientOcclusion3D(enabled:true))` to the application
+or change `enabled` in an update system.
+
+The default `radius` is 0.85 world units and `strength` defaults to 1.
+Setting either to zero skips both passes. The first records visible opaque
+mesh positions at half width and height. The second estimates occlusion with
+16 samples per pixel. Textures are reused between frames. Both passes
+contribute to draw and triangle counts.
+
+The effect modulates ambient and environment lighting alongside the material
+occlusion texture. Direct lights, emission and sky remain unchanged.
+Transparent and alpha-masked surfaces do not participate. Off-screen objects
+and hidden surfaces cannot occlude neighbours with this screen-space
+technique (SSAO).
+
 ## Tone mapping
 
 Tone mapping is part of the Scene3D mesh shading contract rather than a

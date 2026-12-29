@@ -1,0 +1,88 @@
+use GFX.Application
+use GFX.Color
+use GFX.ECS
+use GFX.GPU
+use GFX.Rendering
+use GFX.Scene3D
+use GFX.Scene3D.Renderer.Renderer
+use GFX.Window.Plugin as WindowPlugin
+use STD.Math
+
+func read_scene(device:@GPU.Device, surface:@GPU.Surface, renderer:@Renderer) uint8[] {
+    var color = device.texture(GPU.TextureSettings(
+        format:surface.format(), width:128, height:128,
+        usage:GPU.TextureUsage(color_target:true)
+    ))
+    var depth = device.texture(GPU.TextureSettings(
+        format:GPU.TextureFormat.depth16, width:128, height:128,
+        usage:GPU.TextureUsage(depth_stencil_target:true)
+    ))
+    var download = device.download_buffer(128 * 128 * 4)
+    var commands = device.commands()
+    var colors:GPU.ColorTarget[] = [GPU.ColorTarget(texture:color, clear:Color.black())]
+    var pass = commands.render(colors, GPU.DepthTarget(texture:depth))
+    pass.viewport(0.0, 0.0, 128.0, 128.0)
+    pass.scissor(0, 0, 128, 128)
+    renderer.draw(pass)
+    pass.finish()
+    var transfer = commands.copy()
+    transfer.download(GPU.TextureRegion(texture:color, width:128, height:128), download, 128, 128)
+    transfer.finish()
+    var completed = commands.submit_and_track()
+    completed.wait()
+    return download.read()
+}
+
+func create_scene(world:&ECS.World, meshes:&Scene3D.Meshes) {
+    let camera = Scene3D.Camera(near_plane:0.1, far_plane:10.0, vertical_fov:1.176)
+    world.spawn(ECS.EntityRecipe()
+        ..with(Scene3D.Transform(position:Math.Vec3(0.0, 3.0, 0.0),
+            rotation:Math.Quat.angle_axis(Math.radians(-90.0), Math.Vec3.right())))
+        ..with(camera))
+    world.spawn(ECS.EntityRecipe()..with(Scene3D.AmbientLight(intensity:0.25)))
+    let box = meshes.add(Scene3D.Geometry.Cube.make())
+    world.spawn(ECS.EntityRecipe()
+        ..with(Scene3D.Transform(position:Math.Vec3(0.0, 0.15, 0.0), scale:Math.Vec3(1.0, 0.3, 1.0)))
+        ..with(Scene3D.Mesh(box))..with(Scene3D.Material()))
+    world.spawn(ECS.EntityRecipe()
+        ..with(Scene3D.Transform(position:Math.Vec3(0.0, -0.5, 0.0), scale:Math.Vec3(6.0, 1.0, 6.0)))
+        ..with(Scene3D.Mesh(box))..with(Scene3D.Material()))
+}
+
+struct Probe {
+    var frame:int = 0
+    var reference:int = 0
+}
+
+func inspect(device:@GPU.Device, surface:@GPU.Surface, renderer:@Renderer,
+    ao:&Scene3D.AmbientOcclusion, probe:&Probe, controller:&Application.Controller) {
+    let pixels = read_scene(device, surface, renderer)
+    let open = pixels[(64 * 128 + 116) * 4] as int
+    let edge = pixels[(64 * 128 + 84) * 4] as int
+    print("SSAO $(ao.enabled) open=$(open) edge=$(edge)")
+    if probe.frame == 0 {
+        assert(!ao.enabled && open > 80 && edge == open)
+        probe.reference = open
+        ao.enabled = true
+    } elif probe.frame == 1 {
+        assert(open == probe.reference && edge < open - 5)
+        ao.enabled = false
+    } else {
+        assert(open == probe.reference && edge == open)
+        controller.stop()
+    }
+    probe.frame++
+}
+
+test "screen occlusion darkens nearby geometry and toggles off without residue" {
+    var application = Application()
+    application.add_plugin(WindowPlugin(WindowPlugin.Settings()
+        ..width = 128 ..height = 128 ..hidden = true))
+    application.add_plugin(Rendering.Plugin(Rendering.Plugin.Settings(
+        antialiasing:Rendering.Antialiasing.none, presentation:false)))
+    application.add_plugin(Scene3D.Plugin())
+    application.add_resource(Probe())
+    application.add_system(Application.Schedule.startup, create_scene)
+    application.add_after_system(Application.Schedule.render, inspect)
+    assert(application.run() == 0)
+}

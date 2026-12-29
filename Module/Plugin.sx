@@ -4,6 +4,7 @@ use GFX.Application.Schedule
 use GFX.Assets.Image
 use GFX.ECS
 use GFX.GPU
+use GFX.Scene3D.AmbientOcclusion
 use GFX.Scene3D.CanvasPanel.CanvasPanel
 use GFX.Scene3D.CanvasPanel.CanvasPanels
 use GFX.Rendering
@@ -33,6 +34,7 @@ public struct Plugin:PluginProtocol {
         if !host.resources().has<Skybox>() {
             host.add_resource(Skybox.none())
         }
+        if !host.resources().has<AmbientOcclusion>() { host.add_resource(AmbientOcclusion()) }
         if !host.resources().has<ToneMapping>() { host.add_resource(ToneMapping.aces()) }
         if !host.resources().has<CanvasPanels>() { host.add_resource(CanvasPanels()) }
         host.add_resource(Renderer())
@@ -53,7 +55,7 @@ public struct Plugin:PluginProtocol {
     private func add_content_systems(host:&Application) {
         host.add_system(Schedule.render, update_viewport)
         host.add_system(Schedule.render, update_skybox)
-        host.add_system(Schedule.render, update_tone_mapping)
+        host.add_system(Schedule.render, update_shading)
         host.add_system(Schedule.render, prepare_scene)
     }
 }
@@ -74,7 +76,8 @@ func update_viewport(window:@Window, renderer:&Renderer) {
     renderer.set_viewport(window.pixel_size())
 }
 
-func update_tone_mapping(tone_mapping:@ToneMapping, renderer:&Renderer) {
+func update_shading(tone_mapping:@ToneMapping, renderer:&Renderer, occlusion:@AmbientOcclusion) {
+    renderer.set_ambient_occlusion(occlusion)
     renderer.set_tone_mapping(tone_mapping)
 }
 

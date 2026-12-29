@@ -310,6 +310,27 @@ for transform in rocks.generate() {
 Une exclusion impossible peut produire moins de transforms après un nombre
 borné d’essais. Les placements restent indépendants d’ECS et des assets.
 
+## Occlusion ambiante
+
+Le plugin installe la ressource `Resources.AmbientOcclusion3D` (également
+`Scene3D.AmbientOcclusion`). Elle est désactivée par défaut. Pour l’activer,
+ajoutez `..add_resource(Resources.AmbientOcclusion3D(enabled:true))` à
+l’application ou modifiez `enabled` dans un système de mise à jour.
+
+Le rayon `radius` vaut 0,85 unité du monde et `strength` vaut 1 par défaut.
+Une valeur nulle pour l’un de ces paramètres désactive les deux passes.
+La première enregistre les positions visibles des maillages opaques à
+demi-résolution sur chaque axe. La seconde estime l’occlusion avec 16
+échantillons par pixel. Les textures sont réutilisées entre les images.
+Ces passes augmentent les compteurs de dessins et de triangles.
+
+L’effet module la lumière ambiante et celle de l’environnement en complément
+de la texture d’occlusion du matériau. Les lumières directes, l’émission et
+le ciel restent inchangés. Les surfaces transparentes ou découpées par masque
+alpha ne participent pas au calcul. Les objets hors champ et les surfaces
+cachées ne peuvent pas occulter leurs voisins dans cette technique en espace
+écran (SSAO).
+
 ## Tone mapping
 
 Le tone mapping appartient au shading de Scene3D. Le shader fournit Reinhard,

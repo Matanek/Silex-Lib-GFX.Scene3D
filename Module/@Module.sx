@@ -1,3 +1,4 @@
+public use GFX.Scene3D.AmbientOcclusion.AmbientOcclusion
 public use GFX.Scene3D.AmbientLight.AmbientLight
 public use GFX.Scene3D.Camera.Camera
 public use GFX.Scene3D.CanvasGeometry.CanvasGeometryError
@@ -91,6 +92,7 @@ contribute GFX.Plugins {
 }
 
 contribute GFX.Resources {
+    public use GFX.Scene3D.AmbientOcclusion as AmbientOcclusion3D
     public use GFX.Scene3D.CanvasPanel.CanvasPanels as CanvasPanels3D
     public use GFX.Scene3D.Meshes as Meshes3D
     public use GFX.Scene3D.ViewportCamera.Controller as FirstPersonCamera3D

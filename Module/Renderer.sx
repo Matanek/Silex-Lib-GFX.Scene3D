@@ -7,6 +7,7 @@ use GFX.Scene3D.CanvasPanel.CanvasPanel
 use GFX.Scene3D.CanvasPanel.CanvasPanelMaterial
 use GFX.Scene3D.CanvasPanel.CanvasPanels
 use GFX.Scene3D.Camera
+use GFX.Scene3D.AmbientOcclusion
 use GFX.Scene3D.Batches.Batch
 use GFX.Scene3D.Batches.Draw
 use GFX.Scene3D.Batches.DrawSettings
@@ -105,6 +106,16 @@ struct SpriteAxes {
 }
 
 package class Renderer {
+    private var occlusion:AmbientOcclusion = AmbientOcclusion()
+    private var focal_pixels:float = 0.0
+    private var ambient_map:GPU.Texture? = null
+    private var occlusion_pipeline:GPU.GraphicsPipeline? = null
+    private var positions:GPU.Texture? = null
+    private var position_depth:GPU.Texture? = null
+    private var position_pipeline:GPU.GraphicsPipeline? = null
+    private var position_double_sided:GPU.GraphicsPipeline? = null
+    private var occluded_pipeline:GPU.GraphicsPipeline? = null
+    private var occluded_double_sided:GPU.GraphicsPipeline? = null
     private var pipeline:GPU.GraphicsPipeline? = null
     private var masked_pipeline:GPU.GraphicsPipeline? = null
     private var masked_double_sided_pipeline:GPU.GraphicsPipeline? = null
@@ -150,9 +161,9 @@ package class Renderer {
     private var shadow_sampler:GPU.Sampler? = null
     private var shadow_depth_format:GPU.TextureFormat
     private var material_sampler:GPU.Sampler? = null
-    private var panel_sampler:GPU.Sampler? = null
+    private var linear_clamp_sampler:GPU.Sampler? = null
     private var sprite_sampler:GPU.Sampler? = null
-    private var pixelated_sprite_sampler:GPU.Sampler? = null
+    private var nearest_sampler:GPU.Sampler? = null
     private var white_srgb:GPU.Texture? = null
     private var white_linear:GPU.Texture? = null
     private var normal_default:GPU.Texture? = null
@@ -209,6 +220,8 @@ package class Renderer {
         catalog:&Meshes
     ) {
         self.shadow_depth_format = best_shadow_depth_format(device)
+        self.occluded_pipeline = forward_pipeline(device, surface, false, false, samples, occluded:true)
+        self.occluded_double_sided = forward_pipeline(device, surface, true, false, samples, occluded:true)
         self.pipeline = forward_pipeline(device, surface, false, false, samples)
         self.double_sided_pipeline = forward_pipeline(device, surface, true, false, samples)
         self.masked_pipeline = forward_pipeline(device, surface, false, false, samples, masked:true)
@@ -268,12 +281,12 @@ package class Renderer {
             anisotropic:true,
             name:"GFX.Scene3D material sampler"
         ))
-        self.panel_sampler = device.sampler(GPU.SamplerSettings(
+        self.linear_clamp_sampler = device.sampler(GPU.SamplerSettings(
             min_filter:GPU.Filter.linear,
             mag_filter:GPU.Filter.linear,
             address_u:GPU.AddressMode.clamp_to_edge,
             address_v:GPU.AddressMode.clamp_to_edge,
-            name:"GFX.Scene3D Canvas panel sampler"
+            name:"GFX.Scene3D linear clamp sampler"
         ))
         self.sprite_sampler = device.sampler(GPU.SamplerSettings(
             min_filter:GPU.Filter.linear,
@@ -282,12 +295,12 @@ package class Renderer {
             address_v:GPU.AddressMode.clamp_to_edge,
             name:"GFX.Scene3D sprite sampler"
         ))
-        self.pixelated_sprite_sampler = device.sampler(GPU.SamplerSettings(
+        self.nearest_sampler = device.sampler(GPU.SamplerSettings(
             min_filter:GPU.Filter.nearest,
             mag_filter:GPU.Filter.nearest,
             address_u:GPU.AddressMode.clamp_to_edge,
             address_v:GPU.AddressMode.clamp_to_edge,
-            name:"GFX.Scene3D pixelated sprite sampler"
+            name:"GFX.Scene3D nearest sampler"
         ))
         self.sprite_vertices = upload_static_buffer(
             device,
@@ -521,7 +534,88 @@ package class Renderer {
         self.skybox_background_uniform = skybox_background_uniform
         self.prepare_gizmos(device)
         self.render_shadows(device, panels)
+        if self.uses_occlusion() { self.render_occlusion(device) }
         self.prune_instance_models()
+    }
+
+    func set_ambient_occlusion(value:AmbientOcclusion) {
+        self.occlusion = value
+    }
+
+    private func uses_occlusion() bool {
+        return self.occlusion.enabled && self.occlusion.radius > 0.0 &&
+            self.occlusion.strength > 0.0 && self.camera_ready && self.focal_pixels > 0.0 &&
+            self.viewport.x > 0.0 && self.viewport.y > 0.0
+    }
+
+    // One visible layer at half resolution, independent of the MSAA backbuffer.
+    private func render_occlusion(device:@GPU.Device) {
+        if self.position_pipeline == null {
+            let targets:GPU.ColorTargetFormat[] = [GPU.ColorTargetFormat(format:GPU.TextureFormat.rg16_float)]
+            self.occlusion_pipeline = device.graphics_pipeline(
+                GPU.ShaderProgram.hlsl(file:"../Shaders/Occlusion.hlsl"),
+                GPU.GraphicsPipelineSettings(rasterizer:GPU.RasterizerState(cull:GPU.Cull.none),
+                    color_targets:targets, name:"GFX.Scene3D ambient occlusion"))
+            self.position_pipeline = position_pipeline(device, GPU.Cull.back)
+            self.position_double_sided = position_pipeline(device, GPU.Cull.none)
+        }
+        let width = (self.viewport.x as int + 1) / 2
+        let height = (self.viewport.y as int + 1) / 2
+        var resize = true
+        if let texture = self.positions {
+            resize = texture.width() != width || texture.height() != height
+        }
+        if resize {
+            self.ambient_map = device.texture(GPU.TextureSettings(
+                format:GPU.TextureFormat.rg16_float, width:width, height:height,
+                usage:GPU.TextureUsage(sampled:true, color_target:true),
+                name:"GFX.Scene3D ambient visibility"))
+            self.positions = device.texture(GPU.TextureSettings(
+                format:GPU.TextureFormat.rgba16_float, width:width, height:height,
+                usage:GPU.TextureUsage(sampled:true, color_target:true),
+                name:"GFX.Scene3D SSAO positions"))
+            self.position_depth = device.texture(GPU.TextureSettings(
+                format:GPU.TextureFormat.depth16, width:width, height:height,
+                usage:GPU.TextureUsage(depth_stencil_target:true),
+                name:"GFX.Scene3D SSAO depth"))
+        }
+        var commands = device.commands()
+        var colors:GPU.ColorTarget[] = [GPU.ColorTarget(texture:self.positions, clear:Color.transparent())]
+        var pass = commands.render(colors, GPU.DepthTarget(texture:self.position_depth))
+        var matrix = Packing.matrix(self.view_projection)
+        var eye = Packing.vector(Math.Vec4(self.camera_position, 1.0))
+        pass.vertex_uniform(0, matrix, 64)
+        pass.vertex_uniform(1, eye, 16)
+        var index = 0
+        while index < self.active_batches {
+            var batch = self.batches[index]
+            if batch.settings.alpha == GFX.Scene3D.Material.AlphaMode.opaque &&
+                self.bounds_visible(batch.center, batch.radius) {
+                var selected = self.position_pipeline
+                if batch.settings.double_sided { selected = self.position_double_sided }
+                if let pipeline = selected {
+                    pass.bind(pipeline)
+                    self.draw_geometry(pass, index)
+                }
+            }
+            index++
+        }
+        pass.finish()
+        if let pipeline = self.occlusion_pipeline {
+            if let positions = self.positions {
+                if let nearest = self.nearest_sampler {
+                    var screen = commands.render(GPU.ColorTarget(texture:self.ambient_map))
+                    screen.bind(pipeline)
+                    screen.fragment_sampler(0, positions, nearest)
+                    var parameters = Packing.vector(Math.Vec4(self.occlusion.radius,
+                        self.occlusion.strength, self.focal_pixels * 0.5, 0.0))
+                    screen.fragment_uniform(0, parameters, 16)
+                    screen.draw(3)
+                    screen.finish()
+                }
+            }
+        }
+        commands.submit()
     }
 
     func set_viewport(size:Math.Vec2) {
@@ -548,6 +642,11 @@ package class Renderer {
             pass.fragment_uniform(1, lighting, 1488)
             pass.fragment_uniform(2, tone_mapping, 32)
             pass.fragment_uniform(3, shadows, 3600)
+            if self.uses_occlusion() {
+                if let ambient = self.ambient_map {
+                    if let sampler = self.linear_clamp_sampler { pass.fragment_sampler(6, ambient, sampler) }
+                }
+            }
             if let texture = self.shadow_texture {
                 if let sampler = self.shadow_sampler {
                     pass.fragment_sampler(0, texture, sampler)
@@ -579,50 +678,55 @@ package class Renderer {
             } else {
                 self.bind_material_textures(pass, source.textures)
             }
-            var cache = self.meshes[batch.cache]
-            if let vertices = cache.vertices {
-                if let indices = cache.indices {
-                    if let instances = batch.instances {
-                        var vertex_uniform = Packing.instance_draw(
-                            self.view_projection,
-                            source.material.albedo
-                        )
-                        var material_uniform = Packing.material(
-                            source.material,
-                            source.textures,
-                            source.settings.alpha,
-                            source.settings.alpha_cutoff,
-                            source.settings.double_sided,
-                            source.settings.unlit,
-                            source.settings.canvas_panel,
-                            self.camera_position
-                        )
-                        pass.vertex_uniform(0, vertex_uniform, 80)
-                        pass.fragment_uniform(0, material_uniform, 176)
-                        pass.vertex_buffer(0, vertices)
-                        pass.index_buffer(indices, GPU.IndexType.thirty_two_bits)
-                        if batch.active_chunks > 0 {
-                            var chunk_index = 0
-                            while chunk_index < batch.active_chunks {
-                                var chunk = batch.chunks[chunk_index]
-                                if self.bounds_visible(chunk.center, chunk.radius) {
-                                    if let chunk_instances = chunk.instances {
-                                        pass.vertex_buffer(1, chunk_instances)
-                                        pass.draw_indexed(
-                                            cache.index_count,
-                                            chunk.models.count()
-                                        )
-                                    }
+            var vertex_uniform = Packing.instance_draw(
+                self.view_projection,
+                source.material.albedo
+            )
+            var material_uniform = Packing.material(
+                source.material,
+                source.textures,
+                source.settings.alpha,
+                source.settings.alpha_cutoff,
+                source.settings.double_sided,
+                source.settings.unlit,
+                source.settings.canvas_panel,
+                self.camera_position
+            )
+            pass.vertex_uniform(0, vertex_uniform, 80)
+            pass.fragment_uniform(0, material_uniform, 176)
+            self.draw_geometry(pass, batch_index)
+        }
+    }
+
+    private func draw_geometry(pass:@GPU.RenderPass, batch_index:int) {
+        var batch = self.batches[batch_index]
+        var cache = self.meshes[batch.cache]
+        if let vertices = cache.vertices {
+            if let indices = cache.indices {
+                if let instances = batch.instances {
+                    pass.vertex_buffer(0, vertices)
+                    pass.index_buffer(indices, GPU.IndexType.thirty_two_bits)
+                    if batch.active_chunks > 0 {
+                        var chunk_index = 0
+                        while chunk_index < batch.active_chunks {
+                            var chunk = batch.chunks[chunk_index]
+                            if self.bounds_visible(chunk.center, chunk.radius) {
+                                if let chunk_instances = chunk.instances {
+                                    pass.vertex_buffer(1, chunk_instances)
+                                    pass.draw_indexed(
+                                        cache.index_count,
+                                        chunk.models.count()
+                                    )
                                 }
-                                chunk_index++
                             }
-                        } else {
-                            pass.vertex_buffer(1, instances)
-                            pass.draw_indexed(
-                                cache.index_count,
-                                batch.models.count()
-                            )
+                            chunk_index++
                         }
+                    } else {
+                        pass.vertex_buffer(1, instances)
+                        pass.draw_indexed(
+                            cache.index_count,
+                            batch.models.count()
+                        )
                     }
                 }
             }
@@ -743,7 +847,7 @@ package class Renderer {
             if let pipeline = self.sprite_pipeline {
                 var selected_sampler = self.sprite_sampler
                 if draw.sampling == 1 {
-                    selected_sampler = self.pixelated_sprite_sampler
+                    selected_sampler = self.nearest_sampler
                 }
                 if let sampler = selected_sampler {
                     if let vertices = self.sprite_vertices {
@@ -1125,8 +1229,9 @@ package class Renderer {
                 let camera = world.get<Camera>(entity)
                 if camera.is_active() && (!selected || camera.render_order() < selected_order) {
                     let transform = world.get<Transform>(entity)
-                    self.view_projection = camera.projection(aspect)
-                        .multiply(camera.view(transform))
+                    let projection = camera.projection(aspect)
+                    self.view_projection = projection.multiply(camera.view(transform))
+                    self.focal_pixels = Math.abs(projection.y.y) * pixels.y * 0.5
                     self.camera_position = transform.position
                     self.camera_view = Shadows.CameraView(
                         position:transform.position,
@@ -1406,6 +1511,10 @@ package class Renderer {
             if settings.double_sided { return self.masked_double_sided_pipeline }
             return self.masked_pipeline
         }
+        if self.uses_occlusion() && !settings.unlit {
+            if settings.double_sided { return self.occluded_double_sided }
+            return self.occluded_pipeline
+        }
         if settings.double_sided { return self.double_sided_pipeline }
         return self.pipeline
     }
@@ -1480,12 +1589,12 @@ package class Renderer {
         selected:CanvasSurface?
     ) {
         if let surface = selected {
-            if let sampler = self.panel_sampler {
+            if let sampler = self.linear_clamp_sampler {
                 pass.fragment_sampler(1, surface.texture(), sampler)
                 return
             }
         }
-        if let sampler = self.panel_sampler {
+        if let sampler = self.linear_clamp_sampler {
             if let fallback = self.white_linear {
                 pass.fragment_sampler(1, fallback, sampler)
             }
@@ -1861,6 +1970,18 @@ local func mesh_attributes() GPU.VertexAttribute[] {
     ]
 }
 
+local func position_pipeline(device:@GPU.Device, cull:GPU.Cull) GPU.GraphicsPipeline {
+    let targets:GPU.ColorTargetFormat[] = [GPU.ColorTargetFormat(format:GPU.TextureFormat.rgba16_float)]
+    return device.graphics_pipeline(GPU.ShaderProgram.hlsl(file:"../Shaders/Positions.hlsl"),
+        GPU.GraphicsPipelineSettings(
+            vertex_buffers:mesh_buffers(), attributes:mesh_attributes(),
+            rasterizer:GPU.RasterizerState(cull:cull),
+            depth_stencil:GPU.DepthStencilState(depth_compare:GPU.Compare.less_or_equal,
+                depth_test:true, depth_write:true),
+            color_targets:targets, depth_stencil_format:GPU.TextureFormat.depth16,
+            name:"GFX.Scene3D SSAO geometry"))
+}
+
 local func forward_pipeline(
     device:@GPU.Device,
     surface:@GPU.Surface,
@@ -1868,7 +1989,8 @@ local func forward_pipeline(
     transparent:bool,
     samples:GPU.Samples,
     premultiplied:bool = false,
-    masked:bool = false
+    masked:bool = false,
+    occluded:bool = false
 ) GPU.GraphicsPipeline {
     var cull = GPU.Cull.back
     if double_sided { cull = GPU.Cull.none }
@@ -1897,7 +2019,10 @@ local func forward_pipeline(
     }
     if premultiplied { name = "GFX.Scene3D premultiplied Canvas panels" }
     var shader = GPU.ShaderProgram.hlsl(file:"../Shaders/Forward.hlsl")
-    if !masked && !transparent {
+    if occluded {
+        shader = GPU.ShaderProgram.hlsl(file:"../Shaders/Forward.hlsl", fragment:"occluded_main")
+        name = "GFX.Scene3D opaque with SSAO"
+    } elif !masked && !transparent {
         shader = GPU.ShaderProgram.hlsl(file:"../Shaders/Forward.hlsl", fragment:"opaque_main")
     }
     return device.graphics_pipeline(

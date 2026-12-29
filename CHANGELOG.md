@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Added optional screen-space ambient occlusion. Toggle the `AmbientOcclusion3D` resource at runtime. It is off by default.
+
 - Point shadows cull batches and spatial chunks against each face. Forward shading skips out-of-range point lights and uses a separate opaque path without alpha clipping. Submission statistics may change.
 
 ## [0.5.0] - 2026-12-27

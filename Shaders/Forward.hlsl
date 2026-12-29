@@ -81,12 +81,16 @@ SamplerState occlusionSampler : register(s4, space2);
 Texture2D<float4> emissionMap : register(t5, space2);
 SamplerState emissionSampler : register(s5, space2);
 
+Texture2D<float4> ambientMap : register(t6, space2);
+SamplerState ambientSampler : register(s6, space2);
+
 struct VertexOutput {
     float3 worldPosition : TEXCOORD0;
     float3 worldNormal : TEXCOORD1;
     float2 uv : TEXCOORD2;
     float4 color : COLOR0;
     float4 position : SV_Position;
+    float3 screen : TEXCOORD3;
 };
 
 VertexOutput vertex_main(VertexInput input) {
@@ -99,6 +103,7 @@ VertexOutput vertex_main(VertexInput input) {
     ));
     const float4 world = mul(model, float4(input.position, 1.0));
     output.position = mul(viewProjection, world);
+    output.screen = float3(output.position.xy * float2(0.5, -0.5) + output.position.w * 0.5, output.position.w);
     output.worldPosition = world.xyz;
     output.worldNormal = normalize(mul((float3x3)model, input.normal));
     output.uv = input.uv;
@@ -790,7 +795,16 @@ float3 tone_map(float3 color) {
     );
 }
 
-float4 shade_surface(VertexOutput input, bool frontFace, bool allowClip) {
+// Reject samples across silhouettes when upsampling the half-size buffer.
+float ambient_visibility(VertexOutput input) {
+    const float2 uv = input.screen.xy / input.screen.z;
+    const float depth = input.screen.z;
+    const float2 sampleAO = ambientMap.SampleLevel(ambientSampler, uv, 0).rg;
+    const float agreement = saturate(1.0 - abs(sampleAO.y - depth) / max(depth * 0.03, 0.025));
+    return 1.0 - sampleAO.x * agreement;
+}
+
+float4 shade_surface(VertexOutput input, bool frontFace, bool allowClip, bool ssao) {
     const float2 albedoUv = transformed_uv(
         input.uv,
         albedoTransform,
@@ -856,7 +870,7 @@ float4 shade_surface(VertexOutput input, bool frontFace, bool allowClip) {
         occlusionSampler,
         occlusionUv
     ).r;
-    const float occlusion = saturate(
+    float occlusion = saturate(
         1.0 + materialSurface.z * (sampledOcclusion - 1.0)
     );
     const float3 albedo = surfaceColor.rgb;
@@ -868,6 +882,7 @@ float4 shade_surface(VertexOutput input, bool frontFace, bool allowClip) {
             alpha
         );
     }
+    if (ssao) occlusion *= ambient_visibility(input);
     const float3 reflectance = lerp(0.04, albedo, metallic);
     const float3 ambientMaterial = albedo * (1.0 - metallic) +
         reflectance * (1.0 - roughness * 0.5);
@@ -922,9 +937,13 @@ float4 shade_surface(VertexOutput input, bool frontFace, bool allowClip) {
 // Opaque geometry never discards. Let the GPU reject hidden fragments before
 // running the material, lighting and shadow calculations.
 float4 opaque_main(VertexOutput input, bool frontFace : SV_IsFrontFace) : SV_Target0 {
-    return shade_surface(input, frontFace, false);
+    return shade_surface(input, frontFace, false, false);
 }
 
 float4 fragment_main(VertexOutput input, bool frontFace : SV_IsFrontFace) : SV_Target0 {
-    return shade_surface(input, frontFace, true);
+    return shade_surface(input, frontFace, true, false);
+}
+
+float4 occluded_main(VertexOutput input, bool frontFace : SV_IsFrontFace) : SV_Target0 {
+    return shade_surface(input, frontFace, false, true);
 }

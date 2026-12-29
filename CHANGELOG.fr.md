@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Ajout de l’occlusion ambiante en espace écran, activable à chaud avec la ressource `AmbientOcclusion3D`. Elle est désactivée par défaut.
+
 - Le rendu des ombres ponctuelles élimine les lots hors de chaque face, y compris les groupes spatiaux. Le shader limite les calculs aux lampes à portée et sépare les surfaces opaques des masques alpha. Les statistiques de soumission peuvent donc changer.
 
 ## [0.5.0] - 2026-12-27
