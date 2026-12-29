@@ -328,3 +328,45 @@ test "full canopy gaps admit sunlight through the projected shadow" {
     application.add_after_system(Application.Schedule.render, inspect_gaps)
     assert(application.run() == 0)
 }
+
+func look_up(world:&ECS.World) {
+    world.spawn(ECS.EntityRecipe()
+        ..with(Scene3D.Transform(rotation:Math.Quat.angle_axis(Math.radians(55.0), Math.Vec3.right())))
+        ..with(Scene3D.Camera(vertical_fov:Math.radians(78.0))))
+}
+
+func inspect_clouds(device:@GPU.Device, surface:@GPU.Surface, renderer:@Renderer,
+    sky:&Scene3D.Skybox, probe:&SunSurfaceProbe, controller:&Application.Controller) {
+    let pixels = read_scene(device, surface, renderer)
+    if probe.frame > 0 {
+        var changed = 0
+        var i = 1
+        while i < pixels.count() {
+            if Math.abs((pixels[i] as int) - (probe.reference[i] as int)) > 2 { changed++ }
+            i += 4
+        }
+        print("Cloud frame $(probe.frame), changed pixels=$(changed)")
+        if probe.frame == 1 || probe.frame == 3 { assert(changed == 0) }
+        else { assert(changed > 300) }
+    }
+    probe.reference = pixels
+    if probe.frame == 0 { sky.cloud_offset = 0.1 }
+    elif probe.frame == 1 { sky.cloud_cover = 0.4 }
+    elif probe.frame == 3 { sky.cloud_offset = 0.18 }
+    elif probe.frame == 4 { controller.stop() }
+    probe.frame++
+}
+
+test "clouds respond to drift and stay stable with frozen time or clear skies" {
+    var application = Application()
+    application.add_plugin(WindowPlugin(WindowPlugin.Settings()
+        ..width = 128 ..height = 128 ..hidden = true))
+    application.add_plugin(Rendering.Plugin(Rendering.Plugin.Settings(
+        antialiasing:Rendering.Antialiasing.none, presentation:false)))
+    application.add_plugin(Scene3D.Plugin(hdr:true))
+    application.add_resource(SunSurfaceProbe())
+    application.add_resource(Scene3D.Skybox.procedural(Scene3D.ProceduralSky.afternoon()))
+    application.add_system(Application.Schedule.startup, look_up)
+    application.add_after_system(Application.Schedule.render, inspect_clouds)
+    assert(application.run() == 0)
+}

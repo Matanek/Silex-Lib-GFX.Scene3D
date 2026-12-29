@@ -469,7 +469,10 @@ Pass `ProceduralSky.afternoon()` to `Skybox.procedural` for a blue sky,
 forward scattering around the sun and a warm ground hemisphere. Point the
 directional light opposite the sky's `sun_direction`. Set `cloud_cover`
 between 0 and 1 and advance `cloud_offset` in cloud noise coordinates to
-animate the background. Clouds do not cast shadows. On lit meshes,
+animate the background. The sky samples cumulus density at twelve points
+per ray and estimates self-shadowing along the sun direction. Nearby wisps
+drift at a different speed. Horizontal camera movement produces parallax
+between the two layers. Clouds cast no shadows on the scene. On lit meshes,
 `haze_density` in inverse world units gives a transmittance of
 `exp(-(density * distance)²)`. All three controls default to zero.
 

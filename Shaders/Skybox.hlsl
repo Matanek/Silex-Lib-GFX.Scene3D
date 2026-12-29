@@ -47,37 +47,74 @@ float cloud_noise(float2 p) {
                 lerp(cloud_hash(cell + float2(0, 1)), cloud_hash(cell + 1.0), f.x), f.y);
 }
 
-float cloud_field(float2 p) {
-    float sum = 0.0;
-    float weight = 0.51;
-    [unroll]
-    for (int i = 0; i < 6; ++i) {
-        sum += weight * cloud_noise(p);
-        p = float2(1.62 * p.x + 1.23 * p.y, 1.62 * p.y - 1.23 * p.x) + 13.7;
-        weight *= 0.5;
-    }
-    return sum;
+// Interpolate adjacent noise slices for a continuous density in space.
+float cloud_volume(float3 p) {
+    float2 slice = floor(p.y) * float2(37.0, 17.0);
+    float t = frac(p.y);
+    return lerp(cloud_noise(p.xz + slice), cloud_noise(p.xz + slice + float2(37.0, 17.0)),
+                t * t * (3.0 - 2.0 * t));
+}
+
+float cumulus_density(float3 p, float threshold, float time) {
+    float h = (p.y - 2.4) / 0.48;
+    if (h <= 0.0 || h >= 1.0) return 0.0;
+    float field = 0.55 * cloud_noise(p.xz) +
+                  0.30 * cloud_volume(p * 2.4 + float3(8.7, -time, 3.2)) +
+                  0.15 * cloud_volume(p * 6.1 + float3(time, -time * 1.7, 0.0));
+    // Flatten the base and let only denser towers reach the upper boundary.
+    float profile = 0.15 * h * h + 0.14 * saturate(1.0 - 6.0 * h);
+    return smoothstep(threshold - 0.075, threshold + 0.095, field - profile)
+        * smoothstep(0.0, 0.09, h) * (1.0 - smoothstep(0.82, 1.0, h));
 }
 
 float3 clouds(float3 sky, float3 direction, float3 sun, float daylight) {
     float cover = saturate(environmentSunHalo.w);
     if (cover <= 0.0 || direction.y <= 0.01 || daylight <= 0.0) return sky;
-    float2 p = direction.xz * (2.4 / sqrt(direction.y * direction.y + 0.045));
-    p += float2(environmentSunGlow.w, 3.17);
-    float2 drift = float2(environmentSunGlow.w, 0.0);
-    float wisps = cloud_field((p - drift * 0.7) * float2(0.86, 3.8) + 7.2);
-    sky = lerp(sky, float3(0.86, 0.91, 1.0) * environmentDayZenith.a,
-        smoothstep(0.55, 0.81, wisps) * cover * daylight * smoothstep(0.1, 0.55, direction.y) * 0.42);
-    float field = cloud_field(p * 1.18);
-    p *= 1.18;
-    float threshold = lerp(0.82, 0.24, cover);
-    float opacity = smoothstep(threshold - 0.045, threshold + 0.075, field)
-        * smoothstep(0.01, 0.16, direction.y) * smoothstep(0.0, 0.15, cover);
-    if (opacity <= 0.0) return sky;
-    float edge = field - cloud_field(p + 0.14 * (sun.xz - direction.xz * sun.y));
-    float light = saturate(0.37 + edge * 4.5 + 0.18 * direction.y + 0.22 * saturate(dot(direction, sun)));
-    float3 cloud = lerp(float3(0.27, 0.34, 0.56), float3(2.8, 1.95, 1.35), light * light);
-    return lerp(sky, cloud * environmentDayZenith.a, opacity * daylight * 0.96);
+    float time = environmentSunGlow.w;
+    float fade = smoothstep(0.01, 0.18, direction.y) * smoothstep(0.0, 0.15, cover) * daylight;
+    float3 ray = float3(direction.xz / sqrt(direction.y * direction.y + 0.045), 1.0).xzy;
+    float3 origin = float3(environmentCameraPosition.x * 0.0015 + time, 0.0,
+                           environmentCameraPosition.z * 0.0015 + 3.17 + time * 0.24);
+    float threshold = lerp(0.81, 0.18, cover);
+    float forwardLight = pow(saturate(dot(direction, sun)), 6.0);
+    float3 direct = lerp(1.0.xxx, environmentSunColor.rgb, 0.62) *
+                    (1.25 + 1.55 * forwardLight) * smoothstep(-0.1, 0.2, sun.y);
+    float3 radiance = 0.0;
+    float transmission = 1.0;
+    float stepLength = length(ray) * 0.04;
+    // Integrate front to back. Thin edges see more sun than the dense core.
+    [loop]
+    for (int i = 0; i < 12; ++i) {
+        float3 p = origin + ray * (2.4 + (i + 0.5) * 0.04);
+        float density = cumulus_density(p, threshold, time);
+        if (density <= 0.0) continue;
+        float opticalDepth = 0.06 * density +
+            0.15 * cumulus_density(p + sun * 0.11, threshold, time) +
+            0.30 * cumulus_density(p + sun * 0.33, threshold, time);
+        float3 ambient = lerp(float3(0.34, 0.41, 0.59), float3(0.86, 0.90, 1.0),
+                              saturate((p.y - 2.4) / 0.48));
+        float opacity = 1.0 - exp(-density * stepLength * 13.0);
+        radiance += transmission * opacity * (ambient + direct * exp(-opticalDepth * 7.0));
+        transmission *= 1.0 - opacity;
+        if (transmission < 0.01) break;
+    }
+    sky = lerp(sky, sky * transmission + radiance * environmentDayZenith.a, fade);
+
+    // Closer filaments move across the main bank with independent shear.
+    float2 nearOrigin = environmentCameraPosition.xz * 0.003 + float2(time * 1.9, time * 0.48);
+    float veil = 0.0;
+    [unroll]
+    for (int j = 0; j < 3; ++j) {
+        float2 uv = nearOrigin + ray.xz * (1.45 + 0.045 * j);
+        uv.y += 0.12 * cloud_noise(uv * 1.8 + time * 0.7);
+        float2 stretched = uv * float2(1.25, 4.2) + 7.2;
+        float body = cloud_noise(stretched) * 0.65 +
+                     cloud_noise(stretched * 2.7 + float2(-time, time)) * 0.35;
+        veil += smoothstep(0.60, 0.88, body) * (0.25 + 0.16 * j);
+    }
+    float3 veilLight = float3(0.78, 0.86, 1.0) + direct * (0.52 - 0.23 * veil);
+    return lerp(sky, veilLight * environmentDayZenith.a,
+        fade * smoothstep(0.07, 0.35, direction.y) * (1.0 - exp(-veil * cover * 0.8)));
 }
 
 float3 environment_radiance(float3 direction) {

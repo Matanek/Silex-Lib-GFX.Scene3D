@@ -396,7 +396,11 @@ Passez `ProceduralSky.afternoon()` à `Skybox.procedural` pour obtenir un ciel
 bleu, une diffusion autour du soleil et un éclairage indirect chaud côté sol.
 Orientez la lumière directionnelle à l’opposé de `sun_direction`. Réglez
 `cloud_cover` entre 0 et 1 et faites varier `cloud_offset` dans les coordonnées
-du bruit pour animer les nuages du fond. Ils ne projettent pas d’ombres.
+du bruit pour animer les nuages du fond. Le ciel échantillonne la densité
+des cumulus sur douze points par rayon et estime leur ombrage en direction
+du soleil. Les filaments plus proches glissent à une vitesse différente.
+Les déplacements horizontaux de la caméra produisent une parallaxe entre
+ces deux plans. Les nuages ne projettent pas d’ombres sur la scène.
 Sur les surfaces éclairées, `haze_density`, en unités de monde inverses,
 donne une transmission de `exp(-(densité * distance)²)`. Les trois réglages
 valent zéro par défaut.

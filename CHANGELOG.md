@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Procedural skies integrate sunlight through a cumulus layer and move nearby wisps at a different speed.
+
 - Added optional HDR composition with bloom and grading, surface relief, gaps in foliage shadows, wind-driven normals and approximate ground bounce.
 
 - Optional single scattering uses the sun shadow map along the camera ray.
