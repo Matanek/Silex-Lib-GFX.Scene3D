@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Ajout du ciel d’après-midi, de nuages animables et de brume sur les surfaces éclairées.
+
 - Les petites lumières ponctuelles partagent plus efficacement l’atlas avec un soleil fixe. L’option `cache_shadows` du plugin permet de réutiliser les ombres inchangées.
 
 - Les pipelines de la caméra et du SSAO utilisent désormais le format de profondeur choisi dans GFX.Rendering.

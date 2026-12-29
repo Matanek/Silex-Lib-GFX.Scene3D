@@ -426,13 +426,14 @@ func refresh_skybox_background(
 
 local func write_skybox(address:uint, offset:int, value:Skybox) {
     var enabled = 0.0
-    var background = 0.0
+    var atmospheric = 0.0
     if value.enabled { enabled = 1.0 }
-    if value.visible { background = 1.0 }
+    // Shared sky uniforms: horizon alpha selects the atmospheric profile.
     let sky = value.sky()
+    if sky.atmospheric() { atmospheric = 1.0 }
     let sun_direction = sky.sun_direction.normalized()
     write_color_vec4(address, offset, sky.day_zenith(), sky.sky_intensity)
-    write_color_vec4(address, offset + 16, sky.day_horizon(), background)
+    write_color_vec4(address, offset + 16, sky.day_horizon(), atmospheric)
     write_color_vec4(
         address,
         offset + 32,
@@ -455,15 +456,15 @@ local func write_skybox(address:uint, offset:int, value:Skybox) {
         sky.sun_halo_intensity(),
         sky.sun_halo_angular_radius(),
         sky.sun_halo_softness(),
-        0.0
+        value.cloud_cover
     ))
     write_vec4(address, offset + 128, Math.Vec4(
         sky.sun_glow_intensity(),
         sky.sun_glow_angular_radius(),
         sky.sun_glow_softness(),
-        0.0
+        value.cloud_offset
     ))
-    write_color_vec4(address, offset + 144, sky.horizon_glow_color(), 1.0)
+    write_color_vec4(address, offset + 144, sky.horizon_glow_color(), value.haze_density)
     write_vec4(address, offset + 160, Math.Vec4(
         sky.horizon_glow_intensity(),
         sky.horizon_glow_height(),

@@ -16,3 +16,15 @@ test "compose a skybox from a procedural sky" {
     assert(golden_hour.sky_intensity == 0.95)
     assert(sunset.sky_intensity == 0.82)
 }
+
+test "afternoon sky keeps cloud drift and haze local to each environment" {
+    let sky = ProceduralSky.afternoon()
+    let clear = Skybox.procedural(sky)
+    var cloudy = clear
+    cloudy.cloud_cover = 0.4
+    cloudy.cloud_offset = 0.2
+    cloudy.haze_density = 0.01
+    assert(sky.sun_direction.y > 0.0)
+    assert(clear.cloud_cover == 0.0 && clear.cloud_offset == 0.0 && clear.haze_density == 0.0)
+    assert(cloudy.cloud_cover == 0.4 && cloudy.cloud_offset == 0.2 && cloudy.haze_density == 0.01)
+}

@@ -32,6 +32,49 @@ VertexOutput vertex_main(uint vertexId : SV_VertexID) {
     return output;
 }
 
+// Project onto a curved layer so sampling stays finite near the horizon.
+float cloud_hash(float2 p) {
+    float3 q = frac(p.xyx * float3(0.1031, 0.1030, 0.0973));
+    q += dot(q, q.yzx + 33.33);
+    return frac((q.x + q.y) * q.z);
+}
+
+float cloud_noise(float2 p) {
+    float2 cell = floor(p);
+    float2 f = frac(p);
+    f = f * f * (3.0 - 2.0 * f);
+    return lerp(lerp(cloud_hash(cell), cloud_hash(cell + float2(1, 0)), f.x),
+                lerp(cloud_hash(cell + float2(0, 1)), cloud_hash(cell + 1.0), f.x), f.y);
+}
+
+float cloud_field(float2 p) {
+    float sum = 0.0;
+    float weight = 0.51;
+    [unroll]
+    for (int i = 0; i < 6; ++i) {
+        sum += weight * cloud_noise(p);
+        p = float2(1.62 * p.x + 1.23 * p.y, 1.62 * p.y - 1.23 * p.x) + 13.7;
+        weight *= 0.5;
+    }
+    return sum;
+}
+
+float3 clouds(float3 sky, float3 direction, float3 sun, float daylight) {
+    float cover = saturate(environmentSunHalo.w);
+    if (cover <= 0.0 || direction.y <= 0.01 || daylight <= 0.0) return sky;
+    float2 p = direction.xz * (2.4 / sqrt(direction.y * direction.y + 0.045));
+    p += float2(environmentSunGlow.w, 3.17);
+    float field = cloud_field(p);
+    float threshold = lerp(0.82, 0.24, cover);
+    float opacity = smoothstep(threshold - 0.045, threshold + 0.075, field)
+        * smoothstep(0.01, 0.16, direction.y) * smoothstep(0.0, 0.15, cover);
+    if (opacity <= 0.0) return sky;
+    float edge = field - cloud_field(p + 0.14 * (sun.xz - direction.xz * sun.y));
+    float light = saturate(0.45 + edge * 4.5 + 0.18 * direction.y);
+    float3 cloud = lerp(float3(0.36, 0.43, 0.62), float3(2.6, 2.0, 1.58), light * light);
+    return lerp(sky, cloud * environmentDayZenith.a, opacity * daylight * 0.96);
+}
+
 float3 environment_radiance(float3 direction) {
     direction = normalize(direction);
     const float upperElevation = pow(saturate(direction.y), 0.72);
@@ -111,7 +154,18 @@ float3 environment_radiance(float3 direction) {
     color += environmentSunColor.rgb * (sunDisc + sunHalo + sunGlow);
     color += environmentHorizonGlowColor.rgb * environmentHorizonGlow.x *
         horizonBand * horizonFacing;
-    return max(color, 0.0);
+    if (environmentDayHorizon.a > 0.5 && direction.y > 0.0) {
+        // Approximate molecular scattering and a forward aerosol lobe.
+        float mu = clamp(sunDot, -1.0, 1.0);
+        float rayleigh = 0.75 * (1.0 + mu * mu);
+        float mie = 0.36 * pow(1.64 - 1.6 * mu, -1.5);
+        float opticalDepth = exp(-5.6 * direction.y);
+        float3 clear = lerp(environmentDayZenith.rgb * rayleigh,
+            environmentDayHorizon.rgb, opticalDepth);
+        color += (clear - dayUpper + environmentSunColor.rgb * mie * 0.026)
+            * environmentDayZenith.a * (1.0 - nightBlend);
+    }
+    return clouds(max(color, 0.0), direction, sunDirection, 1.0 - nightBlend);
 }
 
 float3 tone_map(float3 color) {

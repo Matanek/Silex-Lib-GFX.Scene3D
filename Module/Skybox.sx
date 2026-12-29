@@ -5,6 +5,7 @@ enum ProceduralStyle:int {
     day = 0
     golden_hour = 1
     sunset = 2
+    afternoon = 3
 }
 
 public struct ProceduralSky {
@@ -37,6 +38,13 @@ public struct ProceduralSky {
         }
     }
 
+    static func afternoon() ProceduralSky {
+        return ProceduralSky(ProceduralStyle.afternoon)
+            ..sun_direction = Math.Vec3(0.82, 0.54, -0.57)
+    }
+
+    module func atmospheric() bool { return self.style == ProceduralStyle.afternoon }
+
     static func day() ProceduralSky { return ProceduralSky() }
     static func golden_hour() ProceduralSky {
         return ProceduralSky(ProceduralStyle.golden_hour)
@@ -47,6 +55,7 @@ public struct ProceduralSky {
 
     module func day_zenith() Color {
         return match self.style {
+            afternoon => Color.bytes(7, 37, 112)
             golden_hour => Color.bytes(81, 123, 146)
             sunset => Color.bytes(185, 156, 169)
             else => Color.bytes(34, 119, 218)
@@ -55,6 +64,7 @@ public struct ProceduralSky {
 
     module func day_horizon() Color {
         return match self.style {
+            afternoon => Color.bytes(138, 187, 240)
             golden_hour => Color.bytes(250, 186, 105)
             sunset => Color.bytes(255, 165, 91)
             else => Color.bytes(149, 202, 238)
@@ -66,6 +76,7 @@ public struct ProceduralSky {
 
     module func sun_color() Color {
         return match self.style {
+            afternoon => Color.bytes(255, 202, 131)
             golden_hour => Color.bytes(255, 231, 178)
             sunset => Color.bytes(255, 234, 205)
             else => Color.bytes(255, 249, 230)
@@ -74,6 +85,7 @@ public struct ProceduralSky {
 
     module func horizon_glow_color() Color {
         return match self.style {
+            afternoon => Color.bytes(255, 181, 100)
             golden_hour => Color.bytes(255, 169, 74)
             sunset => Color.bytes(255, 126, 49)
             else => Color.bytes(255, 188, 112)
@@ -134,7 +146,7 @@ public struct ProceduralSky {
     }
 
     module func horizon_glow_intensity() float {
-        return match self.style { golden_hour => 0.48; sunset => 0.58; else => 0.0 }
+        return match self.style { afternoon => 0.26; golden_hour => 0.48; sunset => 0.58; else => 0.0 }
     }
 
     module func horizon_glow_height() float {
@@ -160,6 +172,9 @@ public struct Skybox {
     var visible:bool
     var diffuse_intensity:float
     var specular_intensity:float
+    var cloud_cover:float = 0.0
+    var cloud_offset:float = 0.0
+    var haze_density:float = 0.0
 
     module init() {
         self.source = Source.none

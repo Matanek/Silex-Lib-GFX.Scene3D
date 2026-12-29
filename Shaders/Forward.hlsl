@@ -280,7 +280,15 @@ float3 evaluate_environment(
         roughness
     );
     const float3 diffuseWeight = (1.0 - fresnel) * (1.0 - metallic);
-    const float3 diffuse = environment_radiance(normal, 1.0) * albedo *
+    float3 irradiance = environment_radiance(normal, 1.0);
+    if (environmentDayHorizon.a > 0.5) {
+        // Broad sky and warm ground bounce, independent of the visible cloud detail.
+        float3 hemisphere = lerp(float3(0.44, 0.31, 0.16), float3(0.34, 0.52, 0.82),
+            normal.y * 0.5 + 0.5);
+        irradiance = lerp(irradiance, hemisphere * environmentDayZenith.a,
+            0.78 * smoothstep(-0.08, 0.18, environmentSunDirectionIntensity.y));
+    }
+    const float3 diffuse = irradiance * albedo *
         diffuseWeight * environmentNightZenith.a;
     const float3 reflection = reflect(-viewDirection, normal);
     const float3 specular = environment_radiance(reflection, roughness) *
@@ -927,6 +935,13 @@ float4 shade_surface(VertexOutput input, bool frontFace, bool allowClip, bool ss
     );
     const float3 sampledEmission = emissionMap.Sample(emissionSampler, emissionUv).rgb;
     color += materialEmission.rgb * sampledEmission * materialSurface.w;
+    float haze = environmentHorizonGlowColor.a;
+    if (environmentSunShape.z > 0.5 && haze > 0.0) {
+        float depth = length(cameraPosition.xyz - input.worldPosition) * haze;
+        float3 air = lerp(environmentNightHorizon.rgb, environmentDayHorizon.rgb,
+            smoothstep(-0.08, 0.18, environmentSunDirectionIntensity.y));
+        color = lerp(color, air * environmentDayZenith.a, 1.0 - exp(-depth * depth));
+    }
     const float3 mapped = tone_map(color);
     return float4(
         canvasPanel && alphaMode > 1.5 ? mapped * alpha : mapped,
