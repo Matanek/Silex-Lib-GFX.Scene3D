@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Materials support world-space mottling and diffuse translucency for foliage.
+
 - Added an afternoon sky, drifting cloud controls and distance haze on lit surfaces.
 
 - Short-range point lights share the atlas more efficiently with a fixed sun. The plugin’s optional `cache_shadows` setting reuses unchanged shadow maps.

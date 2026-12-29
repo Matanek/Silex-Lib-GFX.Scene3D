@@ -81,6 +81,8 @@ public struct Material {
     var occlusion:float
     var emission:Color
     var emission_intensity:float
+    var mottling:float
+    var translucency:float
 
     init(
         albedo:Color = Color.white(),
@@ -88,7 +90,9 @@ public struct Material {
         roughness:float = 0.5,
         occlusion:float = 1.0,
         emission:Color = Color.black(),
-        emission_intensity:float = 0.0
+        emission_intensity:float = 0.0,
+        mottling:float = 0.0,
+        translucency:float = 0.0
     ) {
         self.albedo = albedo
         self.metallic = metallic
@@ -96,6 +100,8 @@ public struct Material {
         self.occlusion = occlusion
         self.emission = emission
         self.emission_intensity = emission_intensity
+        self.mottling = mottling
+        self.translucency = translucency
     }
 
     static func unlit(color:Color = Color.white()) Material {

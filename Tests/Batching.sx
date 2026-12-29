@@ -297,3 +297,35 @@ test "point shadow faces cull both ordinary and spatial batches independently of
     assert(probe.shadow_instances == 2)
     assert(probe.shadow_triangles == 24)
 }
+
+func create_material_scene(world:&ECS.World, meshes:&Scene3D.Meshes) {
+    let cube = meshes.add(Scene3D.Geometry.Cube.make())
+    world.spawn(ECS.EntityRecipe()
+        ..with(Scene3D.Transform(position:Math.Vec3(0.0, 0.0, 8.0)))
+        ..with(Scene3D.Camera()))
+    let materials:Scene3D.Material[] = [Scene3D.Material(), Scene3D.Material(mottling:0.2),
+        Scene3D.Material(translucency:0.2), Scene3D.Material(translucency:0.2)]
+    var x = -1.8
+    for material in materials {
+        world.spawn(ECS.EntityRecipe()
+            ..with(Scene3D.Transform(position:Math.Vec3(x, 0.0, 0.0)))
+            ..with(Scene3D.Mesh(cube))
+            ..with(material))
+        x += 1.2
+    }
+}
+
+test "batch only matching mottling and translucency" {
+    var application = test_application("Scene3D material batches")
+        ..add_system(Application.Schedule.startup, create_material_scene)
+    var resources = application.resources()
+    resources.insert(Probe(
+        frames:0, draw_calls:0, render_passes:0, instances:0, triangles:0,
+        color_draw_calls:0, shadow_draw_calls:0, color_instances:0, shadow_instances:0,
+        color_triangles:0, shadow_triangles:0
+    ))
+    assert(application.run() == 0)
+    let probe = resources.get<Probe>()
+    assert(probe.color_instances == 4)
+    assert(probe.color_draw_calls == 3)
+}

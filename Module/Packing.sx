@@ -185,8 +185,8 @@ func material(
     write_vec4(address, 160, Math.Vec4(
         texture_rotation(textures.emission),
         panel_flag,
-        0.0,
-        0.0
+        value.mottling,
+        value.translucency
     ))
     return bytes
 }

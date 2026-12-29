@@ -400,3 +400,12 @@ du bruit pour animer les nuages du fond. Ils ne projettent pas d’ombres.
 Sur les surfaces éclairées, `haze_density`, en unités de monde inverses,
 donne une transmission de `exp(-(densité * distance)²)`. Les trois réglages
 valent zéro par défaut.
+
+## Variations de surface et feuillage
+
+`Material.mottling` fait varier la couleur de base à trois échelles en
+coordonnées monde. Réservez ce réglage aux surfaces fixes comme la pierre ou
+le sol, car un objet mobile traverserait le motif. `Material.translucency`
+permet aux surfaces fines de recevoir la lumière diffuse par l’arrière,
+avec le même test d’ombre. L’opacité et les reflets restent inchangés.
+Ces deux réglages vont de 0 à 1 et valent 0 par défaut.

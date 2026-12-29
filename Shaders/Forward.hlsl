@@ -750,9 +750,13 @@ float3 evaluate_light(
             attenuation = projector_attenuation(light, -delta);
         }
     }
-    const float normalLight = saturate(dot(normal, lightDirection));
-    if (normalLight <= 0.0 || attenuation <= 0.0) return 0.0;
-    const float3 halfDirection = normalize(viewDirection + lightDirection);
+    float cosine = dot(normal, lightDirection);
+    const float normalLight = saturate(cosine);
+    // Thin leaves pass diffuse light from the back and soften the terminator.
+    float transmission = saturate(textureRotationsB.w) * (1.0 - metallic);
+    float diffuseLight = lerp(normalLight, 0.25 + 0.75 * abs(cosine), transmission);
+    if (diffuseLight <= 0.0 || attenuation <= 0.0) return 0.0;
+    const float3 halfDirection = normalLight > 0.0 ? normalize(viewDirection + lightDirection) : normal;
     const float3 reflectance = lerp(0.04, albedo, metallic);
     const float distribution = distribution_ggx(normal, halfDirection, roughness);
     const float geometry = geometry_schlick(saturate(dot(normal, viewDirection)), roughness) *
@@ -770,8 +774,8 @@ float3 evaluate_light(
         kind > 0.5 && kind < 1.5 ? shadowNormal : normal,
         lightDirection
     );
-    return (diffuse + specular) * light.colorType.rgb *
-        light.directionIntensity.w * normalLight * attenuation * visibility;
+    return (diffuse * diffuseLight + specular * normalLight) * light.colorType.rgb *
+        light.directionIntensity.w * attenuation * visibility;
 }
 
 float3 tone_map(float3 color) {
@@ -810,6 +814,29 @@ float ambient_visibility(VertexOutput input) {
     const float2 sampleAO = ambientMap.SampleLevel(ambientSampler, uv, 0).rg;
     const float agreement = saturate(1.0 - abs(sampleAO.y - depth) / max(depth * 0.03, 0.025));
     return 1.0 - sampleAO.x * agreement;
+}
+
+// Continuous world-space colour variation for static surfaces. Attenuate
+// each octave before its cells become smaller than the pixel footprint.
+float grain_hash(float3 p) {
+    p = frac(p * float3(0.1031, 0.1030, 0.0973));
+    p += dot(p, p.yzx + 33.33);
+    return frac((p.x + p.y) * p.z) - 0.5;
+}
+
+float grain(float3 p) {
+    float3 cell = floor(p);
+    float3 f = frac(p);
+    f = f * f * (3.0 - 2.0 * f);
+    float2 layers;
+    [unroll]
+    for (int i = 0; i < 2; ++i) {
+        float3 c = cell + float3(0, 0, i);
+        layers[i] = lerp(
+            lerp(grain_hash(c), grain_hash(c + float3(1,0,0)), f.x),
+            lerp(grain_hash(c + float3(0,1,0)), grain_hash(c + float3(1,1,0)), f.x), f.y);
+    }
+    return lerp(layers.x, layers.y, f.z);
 }
 
 float4 shade_surface(VertexOutput input, bool frontFace, bool allowClip, bool ssao) {
@@ -881,7 +908,15 @@ float4 shade_surface(VertexOutput input, bool frontFace, bool allowClip, bool ss
     float occlusion = saturate(
         1.0 + materialSurface.z * (sampledOcclusion - 1.0)
     );
-    const float3 albedo = surfaceColor.rgb;
+    float3 albedo = surfaceColor.rgb;
+    if (textureRotationsB.z > 0.0) {
+        float3 p = input.worldPosition;
+        float footprint = length(fwidth(p));
+        float variation = grain(p * 0.65) * (1.0 - smoothstep(0.6, 1.5, footprint))
+            + 0.65 * grain(p * 5.3) * (1.0 - smoothstep(0.08, 0.2, footprint))
+            + 0.4 * grain(p * 33.0) * (1.0 - smoothstep(0.012, 0.03, footprint));
+        albedo *= max(0.0, 1.0 + saturate(textureRotationsB.z) * variation);
+    }
     const bool unlit = materialSettings.w > 1.5;
     if (unlit) {
         const float3 mapped = tone_map(albedo);

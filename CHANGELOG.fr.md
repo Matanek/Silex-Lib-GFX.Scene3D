@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Les matériaux acceptent des variations de couleur en coordonnées monde et une transmission diffuse pour le feuillage.
+
 - Ajout du ciel d’après-midi, de nuages animables et de brume sur les surfaces éclairées.
 
 - Les petites lumières ponctuelles partagent plus efficacement l’atlas avec un soleil fixe. L’option `cache_shadows` du plugin permet de réutiliser les ombres inchangées.

@@ -321,7 +321,9 @@ func same_material(left:Material, right:Material) bool {
         left.roughness == right.roughness &&
         left.occlusion == right.occlusion &&
         left.emission == right.emission &&
-        left.emission_intensity == right.emission_intensity
+        left.emission_intensity == right.emission_intensity &&
+        left.mottling == right.mottling &&
+        left.translucency == right.translucency
 }
 
 func same_textures(

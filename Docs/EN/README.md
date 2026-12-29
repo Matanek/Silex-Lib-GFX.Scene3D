@@ -472,3 +472,11 @@ between 0 and 1 and advance `cloud_offset` in cloud noise coordinates to
 animate the background. Clouds do not cast shadows. On lit meshes,
 `haze_density` in inverse world units gives a transmittance of
 `exp(-(density * distance)²)`. All three controls default to zero.
+
+## Surface variation and foliage
+
+`Material.mottling` varies the base colour at three scales in world space.
+Use it on static terrain or stone, since moving objects would slide through
+the pattern. `Material.translucency` lets thin surfaces receive diffuse light
+from behind, subject to the same shadow test. It leaves opacity and specular
+lighting unchanged. Both controls range from 0 to 1 and default to 0.
