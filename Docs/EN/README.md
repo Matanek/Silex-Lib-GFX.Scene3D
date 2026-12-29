@@ -315,6 +315,12 @@ their six faces using the longest point light range and the width of the
 sun projection. It packs them below the sun map when this gives the sun
 more pixels than a uniform grid.
 
+Soft point shadows probe the center and perimeter of the filter. If all five
+comparisons are fully lit or all are fully shaded, filtering stops early.
+Otherwise it completes all sixteen taps. For sunlight, if all eight probes and the center are in shadow, the
+renderer skips filtering when the kernel fits within the search radius. These approximations can soften details smaller than
+the spacing between probes.
+
 With `Scene3D.Plugin(cache_shadows:true)`, moving a point light clears and
 redraws only its six faces when the atlas layout and casters stay stable.
 Shadow counters include one clear triangle per updated face and read zero
@@ -471,7 +477,9 @@ forward scattering around the sun and a warm ground hemisphere. Point the
 directional light opposite the sky's `sun_direction`. Set `cloud_cover`
 between 0 and 1 and advance `cloud_offset` in cloud noise coordinates to
 animate the background. The sky samples cumulus density at twelve points
-per ray and estimates self-shadowing along the sun direction. Nearby wisps
+per ray and estimates self-shadowing along the sun direction. A periodic
+256 × 256 noise table stores two adjacent slices per texel. The renderer
+interpolates these values along each visible ray. Nearby wisps
 drift at a different speed. Horizontal camera movement produces parallax
 between the two layers. Clouds cast no shadows on the scene. On lit meshes,
 `haze_density` in inverse world units gives a transmittance of
@@ -479,8 +487,8 @@ between the two layers. Clouds cast no shadows on the scene. On lit meshes,
 
 Set `Skybox.sun_scattering` to a positive inverse length to scatter direct
 sunlight between the camera and lit opaque or masked geometry. The effect
-samples a single orthographic shadow map 32 times per ray. It skips cascaded
-and unshadowed suns. The default is zero.
+samples a single orthographic shadow map 6 to 32 times per ray depending on
+optical depth. It skips cascaded and unshadowed suns. The default is zero.
 
 ## Surface variation and foliage
 

@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Le rendu évite les calculs de ciel derrière les surfaces opaques et adapte le filtrage des ombres et la diffusion solaire. La composition du halo utilise une lecture bilinéaire par niveau. Le ciel réutilise une table de bruit volumétrique et les matériaux ignorent les textures absentes.
+
 - Le cache d’ombres met à jour les seules faces dont la projection change lorsque les objets et la disposition de l’atlas restent stables. La scène HDR accepte une hauteur maximale et un MSAA indépendants de la sortie.
 
 - Le ciel procédural calcule la diffusion solaire dans une couche de cumulus et anime les filaments proches à une vitesse distincte.

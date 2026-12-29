@@ -139,6 +139,7 @@ package class Renderer {
     private var panel_double_sided_point_shadow_pipeline:GPU.GraphicsPipeline? = null
     private var gizmo_pipeline:GPU.GraphicsPipeline? = null
     private var grid_pipeline:GPU.GraphicsPipeline? = null
+    private var cloud_lattice:GPU.Texture? = null
     private var skybox_pipeline:GPU.GraphicsPipeline? = null
     private var sprite_pipeline:GPU.GraphicsPipeline? = null
     private var meshes:CachedMesh[]
@@ -574,6 +575,9 @@ package class Renderer {
         self.prepare_sprite_instances(device)
         self.rebuild_batch_bounds()
         self.refresh_spatial_chunks(device)
+        if self.skybox.enabled && self.skybox.visible && self.cloud_lattice == null {
+            self.cloud_lattice = upload_texture(device, cloud_noise_image(), false, "GFX.Scene3D cloud lattice")
+        }
         self.shadows.rebuild(self.lighting, self.camera_view)
         var lighting_uniform = self.lighting_uniform
         var shadow_uniform = self.shadow_uniform
@@ -817,7 +821,6 @@ package class Renderer {
     }
 
     private func draw_scene(pass:@GPU.RenderPass) {
-        self.draw_skybox(pass)
         if self.active_batches > 0 {
             var lighting = self.lighting_uniform
             var shadows = self.shadow_uniform
@@ -844,6 +847,8 @@ package class Renderer {
             self.draw_batch(pass, batch_index)
             batch_index++
         }
+        // Let opaque depth reject hidden cloud rays before blending the scene.
+        self.draw_skybox(pass)
         self.draw_transparent(pass, batch_index)
         self.draw_grid(pass)
         self.draw_gizmos(pass)
@@ -1402,9 +1407,16 @@ package class Renderer {
         if !self.skybox.enabled || !self.skybox.visible { return }
         if let pipeline = self.skybox_pipeline {
             pass.bind(pipeline)
+            if let lattice = self.cloud_lattice {
+                if let sampler = self.material_sampler { pass.fragment_sampler(0, lattice, sampler) }
+            }
             var uniform = self.skybox_background_uniform
             pass.fragment_uniform(0, uniform, 288)
             pass.draw(3)
+            // Transparent materials still need the depth comparison sampler.
+            if let texture = self.shadow_texture {
+                if let sampler = self.shadow_sampler { pass.fragment_sampler(0, texture, sampler) }
+            }
         }
     }
 
@@ -2499,7 +2511,8 @@ local func background_pipeline(
             rasterizer:GPU.RasterizerState(cull:GPU.Cull.none),
             multisample:GPU.MultisampleState(samples:samples),
             depth_stencil:GPU.DepthStencilState(
-                depth_test:false,
+                depth_compare:GPU.Compare.less_or_equal,
+                depth_test:!preview,
                 depth_write:false
             ),
             color_targets:targets,
@@ -2520,6 +2533,37 @@ local func copy_buffer(
     pass.upload(upload, destination, count)
     pass.finish()
     commands.submit()
+}
+
+// Each noise slice is offset by (37, 17) cells from the previous one.
+// Wrap the next slice identically so interpolation stays continuous at integer heights.
+local func cloud_noise_image() Image {
+    var pixels:uint8[] = []
+    var y = 0
+    while y < 256 {
+        var x = 0
+        while x < 256 {
+            pixels.append(cloud_cell(x, y))
+            pixels.append(cloud_cell((x + 37) % 256, (y + 17) % 256))
+            pixels.append(0 as uint8)
+            pixels.append(255 as uint8)
+            x++
+        }
+        y++
+    }
+    return Image.rgba8(256, 256, pixels)
+}
+
+local func cloud_cell(x:int, y:int) uint8 {
+    let a = x as float * 0.1031
+    let b = y as float * 0.1030
+    let c = x as float * 0.0973
+    let u = a - Math.floor(a)
+    let v = b - Math.floor(b)
+    let w = c - Math.floor(c)
+    let h = u * (v + 33.33) + v * (w + 33.33) + w * (u + 33.33)
+    let value = ((u + h) + (v + h)) * (w + h)
+    return Math.round((value - Math.floor(value)) * 255.0) as uint8
 }
 
 local func upload_texture(

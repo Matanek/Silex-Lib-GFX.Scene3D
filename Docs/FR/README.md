@@ -246,6 +246,13 @@ le moteur dimensionne leurs six faces selon la plus grande portée et la
 largeur de la zone solaire. Il les range sous la carte du soleil si cette
 disposition lui donne plus de pixels que la grille uniforme.
 
+Pour une ombre ponctuelle douce, le moteur sonde le centre et la périphérie
+du filtre. Si les cinq comparaisons indiquent une zone entièrement éclairée
+ou entièrement masquée, il s’arrête. Sinon, il complète les seize lectures.
+Pour le soleil, si les huit sondes et le centre sont dans l’ombre, le moteur
+saute le filtre quand son rayon reste dans la zone sondée. Ces approximations peuvent
+atténuer les détails plus fins que l’espacement des sondes.
+
 Avec `Scene3D.Plugin(cache_shadows:true)`, le déplacement d’une lumière
 ponctuelle entraîne uniquement le nettoyage et le dessin de ses six faces
 si la disposition de l’atlas et les objets projetant des ombres restent
@@ -401,7 +408,9 @@ Orientez la lumière directionnelle à l’opposé de `sun_direction`. Réglez
 `cloud_cover` entre 0 et 1 et faites varier `cloud_offset` dans les coordonnées
 du bruit pour animer les nuages du fond. Le ciel échantillonne la densité
 des cumulus sur douze points par rayon et estime leur ombrage en direction
-du soleil. Les filaments plus proches glissent à une vitesse différente.
+du soleil. Une table de bruit périodique de 256 × 256 cellules contient
+deux tranches adjacentes par texel. Le moteur interpole ces valeurs pour
+chaque rayon visible. Les filaments plus proches glissent à une vitesse différente.
 Les déplacements horizontaux de la caméra produisent une parallaxe entre
 ces deux plans. Les nuages ne projettent pas d’ombres sur la scène.
 Sur les surfaces éclairées, `haze_density`, en unités de monde inverses,
@@ -410,9 +419,9 @@ valent zéro par défaut.
 
 Une valeur positive de `Skybox.sun_scattering`, en unités de monde inverses,
 diffuse la lumière solaire entre la caméra et les surfaces opaques ou masquées
-qui utilisent l’éclairage. Le calcul prélève 32 échantillons par rayon sur
-une carte d’ombres orthographique unique. Il ignore les soleils sans ombres
-ou à cascades. La valeur par défaut est zéro.
+qui utilisent l’éclairage. Selon l’épaisseur optique, le moteur prélève de 6 à
+32 échantillons par rayon sur une carte d’ombres orthographique unique.
+Il ignore les soleils sans ombres ou à cascades. La valeur par défaut est zéro.
 
 ## Variations de surface et feuillage
 

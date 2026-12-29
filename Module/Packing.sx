@@ -163,6 +163,12 @@ func material(
     var flags = 0.0
     if double_sided { flags += 1.0 }
     if unlit { flags += 2.0 }
+    // Keep in sync with shade_surface in Forward.hlsl. Panels supply slot 1.
+    if canvas_panel || textures.albedo != null { flags += 4.0 }
+    if textures.normal != null { flags += 8.0 }
+    if textures.metallic_roughness != null { flags += 16.0 }
+    if textures.occlusion != null { flags += 32.0 }
+    if textures.emission != null { flags += 64.0 }
     write_vec4(address, 48, Math.Vec4(
         alpha_mode(alpha),
         alpha_cutoff,

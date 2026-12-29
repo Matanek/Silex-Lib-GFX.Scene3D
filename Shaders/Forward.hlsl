@@ -481,6 +481,9 @@ float pcss_shadow(
         max(penumbra * texel * softness, minimumRadius),
         safeRadius
     );
+    // Confirm the center before skipping the penumbra filter in the umbra.
+    if (blockerCount == 8.0 && filterRadius <= searchRadius &&
+        atlas_shadow_compare(uv, rect, texel, receiverDepth - bias) == 0.0) return 0.0;
     return poisson_pcf_shadow(
         uv,
         rect,
@@ -491,21 +494,19 @@ float pcss_shadow(
     );
 }
 
-// Invert the face projection at the actual shadow texel center. Point maps
-// store radial depth, which varies across even a perfectly planar receiver.
-float3 point_shadow_ray(float2 uv, int face) {
-    const float2 p = (uv * 2.0 - 1.0) / 0.9826972631;
-    if (face == 0) return float3(1.0, -p.y, -p.x);
-    if (face == 1) return float3(-1.0, -p.y, p.x);
-    if (face == 2) return float3(p.x, 1.0, p.y);
-    if (face == 3) return float3(p.x, -1.0, -p.y);
-    if (face == 4) return float3(p.x, -p.y, 1.0);
-    return float3(-p.x, -p.y, -1.0);
+// Rotate the plane once per face. Each texel ray is then (p.x, p.y, 1)
+// in face space, with the same length and plane intersection as in world space.
+float3 point_face_normal(float3 n, int face) {
+    if (face == 0) return float3(-n.z, -n.y, n.x);
+    if (face == 1) return float3(n.z, -n.y, -n.x);
+    if (face == 2) return float3(n.x, n.z, n.y);
+    if (face == 3) return float3(n.x, -n.z, -n.y);
+    if (face == 4) return float3(n.x, -n.y, n.z);
+    return float3(-n.x, -n.y, -n.z);
 }
 
 float point_shadow_compare(
     float2 uv,
-    int face,
     float4 rect,
     float4 receiverPlane,
     float bias
@@ -529,7 +530,7 @@ float point_shadow_compare(
         for (int x = 0; x < 2; ++x) {
             const int2 pixel = clamp(base + int2(x, y), firstPixel, lastPixel);
             const float2 localUv = (float2(pixel - firstPixel) + 0.5) / float2(tileSize);
-            const float3 ray = point_shadow_ray(localUv, face);
+            const float3 ray = float3((localUv * 2.0 - 1.0) / 0.9826972631, 1.0);
             const float denominator = dot(receiverPlane.xyz, ray);
             float sampleVisibility = 1.0;
             // A neighboring ray beyond the receiver's horizon cannot hit it.
@@ -559,17 +560,22 @@ float point_face_shadow(
 ) {
     const float2 uv = point_shadow_uv_for_face(direction, face);
     const float4 rect = pointShadowAtlasRects[firstFace + face];
+    receiverPlane.xyz = point_face_normal(receiverPlane.xyz, face);
     if (softness <= 0.0001) {
-        return point_shadow_compare(uv, face, rect, receiverPlane, bias);
+        return point_shadow_compare(uv, rect, receiverPlane, bias);
     }
     const float radius = texel * (0.75 + softness * 1.5);
+    // Probe the perimeter and center before resolving the penumbra.
+    static const int order[16] = {0, 1, 7, 13, 15, 2, 3, 4, 5, 6, 8, 9, 10, 11, 12, 14};
     float visibility = 0.0;
     [loop]
     for (int sampleIndex = 0; sampleIndex < 16; ++sampleIndex) {
         visibility += point_shadow_compare(
-            uv + shadowPoissonDisk[sampleIndex] * radius,
-            face, rect, receiverPlane, bias
+            uv + shadowPoissonDisk[order[sampleIndex]] * radius,
+            rect, receiverPlane, bias
         );
+        if (sampleIndex == 4 && (visibility <= 0.0 || visibility >= 4.99999))
+            return visibility > 0.0 ? 1.0 : 0.0;
     }
     return visibility * (1.0 / 16.0);
 }
@@ -756,6 +762,13 @@ float3 evaluate_light(
     float transmission = saturate(textureRotationsB.w) * (1.0 - metallic);
     float diffuseLight = lerp(normalLight, 0.25 + 0.75 * abs(cosine), transmission);
     if (diffuseLight <= 0.0 || attenuation <= 0.0) return 0.0;
+    const float visibility = shadow_visibility(
+        lightIndex,
+        position,
+        kind > 0.5 && kind < 1.5 ? shadowNormal : normal,
+        lightDirection
+    );
+    if (visibility <= 0.0) return 0.0;
     const float3 halfDirection = normalLight > 0.0 ? normalize(viewDirection + lightDirection) : normal;
     const float3 reflectance = lerp(0.04, albedo, metallic);
     const float distribution = distribution_ggx(normal, halfDirection, roughness);
@@ -768,12 +781,6 @@ float3 evaluate_light(
     const float3 specular = distribution * geometry * fresnel /
         max(4.0 * saturate(dot(normal, viewDirection)) * normalLight, 0.0001);
     const float3 diffuse = (1.0 - fresnel) * (1.0 - metallic) * albedo / pbrPi;
-    const float visibility = shadow_visibility(
-        lightIndex,
-        position,
-        kind > 0.5 && kind < 1.5 ? shadowNormal : normal,
-        lightDirection
-    );
     return (diffuse * diffuseLight + specular * normalLight) * light.colorType.rgb *
         light.directionIntensity.w * attenuation * visibility;
 }
@@ -785,10 +792,13 @@ float3 sun_scattering(int slot, float3 position, float3 viewDirection) {
     int face = (int)shadowSlots[slot].x;
     float3 start = mul(shadowMatrices[face], float4(cameraPosition.xyz, 1.0)).xyz;
     float3 end = mul(shadowMatrices[face], float4(position, 1.0)).xyz;
-    float3 stepRay = (end - start) / 32.0;
+    // Short, optically thin rays contribute little even in full sun.
+    float depth = lightingSettings.y * length(cameraPosition.xyz - position);
+    int steps = (int)clamp(ceil(depth * 512.0), 6.0, 32.0);
+    float3 stepRay = (end - start) / float(steps);
     float visibility = 0.0;
     [loop]
-    for (int i = 0; i < 32; ++i) {
+    for (int i = 0; i < steps; ++i) {
         float3 ndc = start + stepRay * (i + 0.5);
         float2 uv = ndc.xy * float2(0.5, -0.5) + 0.5;
         if (all(saturate(uv) == uv) && ndc.z >= 0.0 && ndc.z <= 1.0) {
@@ -798,9 +808,8 @@ float3 sun_scattering(int slot, float3 position, float3 viewDirection) {
     }
     float mu = saturate(dot(viewDirection, normalize(lights[slot].directionIntensity.xyz)));
     float phase = 0.25 + 0.75 * mu * mu * mu;
-    float depth = lightingSettings.y * length(cameraPosition.xyz - position);
     return lights[slot].colorType.rgb * lights[slot].directionIntensity.w
-        * (1.0 - exp(-depth)) * phase * (visibility / 32.0);
+        * (1.0 - exp(-depth)) * phase * (visibility / float(steps));
 }
 
 float3 tone_map(float3 color) {
@@ -866,12 +875,15 @@ float grain(float3 p) {
 }
 
 float4 shade_surface(VertexOutput input, bool frontFace, bool allowClip, bool ssao) {
+    // Uniform per draw. Absent maps have neutral values.
+    const uint flags = (uint)materialSettings.w;
     const float2 albedoUv = transformed_uv(
         input.uv,
         albedoTransform,
         textureRotationsA.x
     );
-    float4 sampledAlbedo = albedoMap.Sample(albedoSampler, albedoUv);
+    float4 sampledAlbedo = 1.0;
+    [branch] if (flags & 4u) sampledAlbedo = albedoMap.Sample(albedoSampler, albedoUv);
     const bool canvasPanel = textureRotationsB.y > 0.5;
     if (canvasPanel) {
         sampledAlbedo.rgb = sampledAlbedo.a > 0.000001
@@ -886,14 +898,15 @@ float4 shade_surface(VertexOutput input, bool frontFace, bool allowClip, bool ss
     float alpha = surfaceColor.a;
     if (alphaMode < 1.5) alpha = 1.0;
     float3 geometryNormal = normalize(input.worldNormal);
-    const bool doubleSided = fmod(materialSettings.w, 2.0) > 0.5;
+    const bool doubleSided = (flags & 1u) != 0u;
     if (doubleSided && !frontFace) geometryNormal = -geometryNormal;
     const float2 normalUv = transformed_uv(
         input.uv,
         normalTransform,
         textureRotationsA.y
     );
-    float3 normal = mapped_normal(
+    float3 normal = geometryNormal;
+    [branch] if (flags & 8u) normal = mapped_normal(
         input.worldPosition,
         geometryNormal,
         normalUv,
@@ -912,7 +925,8 @@ float4 shade_surface(VertexOutput input, bool frontFace, bool allowClip, bool ss
         metallicRoughnessTransform,
         textureRotationsA.z
     );
-    const float4 sampledMetallicRoughness = metallicRoughnessMap.Sample(
+    float4 sampledMetallicRoughness = 1.0;
+    [branch] if (flags & 16u) sampledMetallicRoughness = metallicRoughnessMap.Sample(
         metallicRoughnessSampler,
         metallicRoughnessUv
     );
@@ -927,7 +941,8 @@ float4 shade_surface(VertexOutput input, bool frontFace, bool allowClip, bool ss
         occlusionTransform,
         textureRotationsA.w
     );
-    const float sampledOcclusion = occlusionMap.Sample(
+    float sampledOcclusion = 1.0;
+    [branch] if (flags & 32u) sampledOcclusion = occlusionMap.Sample(
         occlusionSampler,
         occlusionUv
     ).r;
@@ -962,7 +977,7 @@ float4 shade_surface(VertexOutput input, bool frontFace, bool allowClip, bool ss
                      sin(dot(p, float2(-0.4, 1.2)) - phase * 0.5);
         normal = normalize(normal + float3(0.13, 0.0, 0.04) * wave * saturate(materialEmission.w));
     }
-    const bool unlit = materialSettings.w > 1.5;
+    const bool unlit = (flags & 2u) != 0u;
     if (unlit) {
         const float3 mapped = tone_map(albedo);
         return float4(
@@ -1023,7 +1038,8 @@ float4 shade_surface(VertexOutput input, bool frontFace, bool allowClip, bool ss
         emissionTransform,
         textureRotationsB.x
     );
-    const float3 sampledEmission = emissionMap.Sample(emissionSampler, emissionUv).rgb;
+    float3 sampledEmission = 1.0;
+    [branch] if (flags & 64u) sampledEmission = emissionMap.Sample(emissionSampler, emissionUv).rgb;
     color += materialEmission.rgb * sampledEmission * materialSurface.w;
     float haze = environmentHorizonGlowColor.a;
     if (environmentSunShape.z > 0.5 && haze > 0.0) {

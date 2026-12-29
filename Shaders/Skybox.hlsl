@@ -28,41 +28,41 @@ VertexOutput vertex_main(uint vertexId : SV_VertexID) {
     );
     VertexOutput output;
     output.clip = clip;
-    output.position = float4(clip, 0.0, 1.0);
+    output.position = float4(clip, 1.0, 1.0);
     return output;
 }
 
-// Project onto a curved layer so sampling stays finite near the horizon.
-float cloud_hash(float2 p) {
-    float3 q = frac(p.xyx * float3(0.1031, 0.1030, 0.0973));
-    q += dot(q, q.yzx + 33.33);
-    return frac((q.x + q.y) * q.z);
+Texture2D<float4> cloudLattice : register(t0, space2);
+SamplerState cloudSampler : register(s0, space2);
+
+// Hardware bilinear interpolation after the smoothstep warp. R and G
+// store adjacent slices of the same periodic lattice.
+float2 cloud_slices(float2 p) {
+    float2 f = frac(p);
+    float2 uv = (floor(p) + f * f * (3.0 - 2.0 * f) + 0.5) / 256.0;
+    return cloudLattice.SampleLevel(cloudSampler, uv, 0).rg;
 }
 
 float cloud_noise(float2 p) {
-    float2 cell = floor(p);
-    float2 f = frac(p);
-    f = f * f * (3.0 - 2.0 * f);
-    return lerp(lerp(cloud_hash(cell), cloud_hash(cell + float2(1, 0)), f.x),
-                lerp(cloud_hash(cell + float2(0, 1)), cloud_hash(cell + 1.0), f.x), f.y);
+    return cloud_slices(p).x;
 }
 
-// Interpolate adjacent noise slices for a continuous density in space.
 float cloud_volume(float3 p) {
-    float2 slice = floor(p.y) * float2(37.0, 17.0);
+    float2 pair = cloud_slices(p.xz + floor(p.y) * float2(37.0, 17.0));
     float t = frac(p.y);
-    return lerp(cloud_noise(p.xz + slice), cloud_noise(p.xz + slice + float2(37.0, 17.0)),
-                t * t * (3.0 - 2.0 * t));
+    return lerp(pair.x, pair.y, t * t * (3.0 - 2.0 * t));
 }
 
 float cumulus_density(float3 p, float threshold, float time) {
     float h = (p.y - 2.4) / 0.48;
     if (h <= 0.0 || h >= 1.0) return 0.0;
-    float field = 0.55 * cloud_noise(p.xz) +
-                  0.30 * cloud_volume(p * 2.4 + float3(8.7, -time, 3.2)) +
-                  0.15 * cloud_volume(p * 6.1 + float3(time, -time * 1.7, 0.0));
-    // Flatten the base and let only denser towers reach the upper boundary.
     float profile = 0.15 * h * h + 0.14 * saturate(1.0 - 6.0 * h);
+    // Each noise octave is bounded by one. Skip detail in clear air.
+    float field = 0.55 * cloud_noise(p.xz);
+    if (field + 0.45 <= threshold - 0.075 + profile) return 0.0;
+    field += 0.30 * cloud_volume(p * 2.4 + float3(8.7, -time, 3.2));
+    if (field + 0.15 <= threshold - 0.075 + profile) return 0.0;
+    field += 0.15 * cloud_volume(p * 6.1 + float3(time, -time * 1.7, 0.0));
     return smoothstep(threshold - 0.075, threshold + 0.095, field - profile)
         * smoothstep(0.0, 0.09, h) * (1.0 - smoothstep(0.82, 1.0, h));
 }

@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Skip sky shading behind opaque surfaces, adapt shadow filtering and sunlight scattering, and composite bloom with one bilinear read per level. Reuse a noise table for clouds and skip missing material maps.
+
 - Cached shadows update only faces whose projection changes while casters and atlas layout stay stable. HDR scenes can set a height limit and MSAA independently of the output.
 
 - Procedural skies integrate sunlight through a cumulus layer and move nearby wisps at a different speed.
