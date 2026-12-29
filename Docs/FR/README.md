@@ -246,6 +246,11 @@ le moteur dimensionne leurs six faces selon la plus grande portée et la
 largeur de la zone solaire. Il les range sous la carte du soleil si cette
 disposition lui donne plus de pixels que la grille uniforme.
 
+Le moteur mélange les faces voisines uniquement dans le champ commun
+des projections à 91°. Près du bord, le rayon du filtre diminue pour
+que les lectures bilinéaires restent dans la tuile. Une contremarche
+située au-delà du point éclairé ne masque donc plus ce point au raccord.
+
 Pour une ombre ponctuelle douce, le moteur sonde le centre et la périphérie
 du filtre. Si les cinq comparaisons indiquent une zone entièrement éclairée
 ou entièrement masquée, il s’arrête. Sinon, il complète les seize lectures.

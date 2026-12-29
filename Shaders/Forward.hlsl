@@ -350,6 +350,9 @@ float projector_attenuation(LightData light, float3 delta) {
     return depth * boundary(radius - radial, softness * radius);
 }
 
+// cot(91 degrees / 2), matching append_point_faces in Shadows.sx.
+static const float pointProjectionScale = 0.9826972631;
+
 float2 point_shadow_uv_for_face(float3 direction, int face) {
     const float3 sampleDirection = normalize(direction);
     const float3 absoluteDirection = abs(sampleDirection);
@@ -360,7 +363,7 @@ float2 point_shadow_uv_for_face(float3 direction, int face) {
     if (face == 3) uv = float2(sampleDirection.x, -sampleDirection.z) / absoluteDirection.y;
     if (face == 4) uv = float2(sampleDirection.x, -sampleDirection.y) / absoluteDirection.z;
     if (face == 5) uv = float2(-sampleDirection.x, -sampleDirection.y) / absoluteDirection.z;
-    return uv * 0.9826972631 * 0.5 + 0.5;
+    return uv * pointProjectionScale * 0.5 + 0.5;
 }
 
 float atlas_shadow_compare(
@@ -530,7 +533,7 @@ float point_shadow_compare(
         for (int x = 0; x < 2; ++x) {
             const int2 pixel = clamp(base + int2(x, y), firstPixel, lastPixel);
             const float2 localUv = (float2(pixel - firstPixel) + 0.5) / float2(tileSize);
-            const float3 ray = float3((localUv * 2.0 - 1.0) / 0.9826972631, 1.0);
+            const float3 ray = float3((localUv * 2.0 - 1.0) / pointProjectionScale, 1.0);
             const float denominator = dot(receiverPlane.xyz, ray);
             float sampleVisibility = 1.0;
             // A neighboring ray beyond the receiver's horizon cannot hit it.
@@ -564,7 +567,10 @@ float point_face_shadow(
     if (softness <= 0.0001) {
         return point_shadow_compare(uv, rect, receiverPlane, bias);
     }
-    const float radius = texel * (0.75 + softness * 1.5);
+    // Keep every bilinear tap inside the tile, including the half-texel footprint.
+    const float2 edge = min(uv, 1.0 - uv);
+    const float radius = min(texel * (0.75 + softness * 1.5),
+        max(0.0, min(edge.x, edge.y) - 0.5 * texel));
     // Probe the perimeter and center before resolving the penumbra.
     static const int order[16] = {0, 1, 7, 13, 15, 2, 3, 4, 5, 6, 8, 9, 10, 11, 12, 14};
     float visibility = 0.0;
@@ -656,23 +662,24 @@ float shadow_visibility(
             absoluteDirection.x,
             max(absoluteDirection.y, absoluteDirection.z)
         );
-        const float seamWidth = min(
-            texel * max(1.0, 1.0 + softness * 2.0) * 8.0,
-            0.05
-        );
-        const float adjacentThreshold = dominant * (1.0 - seamWidth);
-        // A single face lookup path also handles all valid seam neighbours.
-        // Keep the darkest result in the 91-degree overlap to avoid leaks.
-        float visibility = 1.0;
+        // A clamped sample outside a face follows a different ray and can
+        // hit a nearby riser. Fade neighbours in only inside the true overlap.
+        const float limit = pointProjectionScale / (1.0 - texel);
+        const float3 ratios = absoluteDirection / dominant;
+        float visibility = 0.0;
+        float totalWeight = 0.0;
         [loop]
         for (int axis = 0; axis < 3; ++axis) {
-            if (absoluteDirection[axis] < adjacentThreshold) continue;
+            if (ratios[axis] <= limit) continue;
+            const float weight = smoothstep(limit, 1.0, ratios[axis]);
             const int face = axis * 2 + (toFragment[axis] >= 0.0 ? 0 : 1);
-            visibility = min(visibility, point_face_shadow(
+            visibility += weight * point_face_shadow(
                 toFragment, face, firstFace, receiverPlane, bias, texel, softness
-            ));
+            );
+            totalWeight += weight;
         }
-        return visibility;
+        // The dominant face always contributes with unit weight.
+        return visibility / totalWeight;
     }
     int projectedFace = firstFace;
     const int faceCount = (int)shadowSlots[lightIndex].y;

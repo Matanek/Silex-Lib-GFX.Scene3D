@@ -298,3 +298,73 @@ test "an upper step blocks a torch on the lower tread with a fixed sun" {
     application.add_after_system(Application.Schedule.render, inspect_steps)
     assert(application.run() == 0)
 }
+
+func create_inner_corner(world:&ECS.World, meshes:&Scene3D.Meshes) {
+    // At x = 0.95 the +X face is just outside its 91 degree field of view.
+    // Clamping its rays to the tile edge hits the riser beyond the receiver.
+    world.spawn(ECS.EntityRecipe()
+        ..with(Scene3D.Transform(position:Math.Vec3(0.95, 1.0, 0.0),
+            rotation:Math.Quat.angle_axis(Math.radians(-90.0), Math.Vec3.right())))
+        ..with(Scene3D.Camera(vertical_fov:0.10)))
+    let box = meshes.add(Scene3D.Geometry.Cube.make())
+    world.spawn(ECS.EntityRecipe()
+        ..with(Scene3D.Transform(position:Math.Vec3(0.0, -0.1, 0.0), scale:Math.Vec3(4.0, 0.2, 4.0)))
+        ..with(Scene3D.Mesh(box))..with(Scene3D.Material()))
+    world.spawn(ECS.EntityRecipe()
+        ..with(Scene3D.Transform(position:Math.Vec3(1.077, 0.1, 0.0), scale:Math.Vec3(0.2, 0.2, 4.0)))
+        ..with(Scene3D.Mesh(box, casts_shadows:false))..with(Scene3D.Material()))
+    world.spawn(ECS.EntityRecipe()..with(Scene3D.SunLight(intensity:0.01)
+        ..shadow_follows_camera = false ..shadow_size = Math.Vec2(144.0)))
+    world.spawn(ECS.EntityRecipe()
+        ..with(Scene3D.Transform(position:Math.Vec3(0.0, 1.0, 0.0)))
+        ..with(Scene3D.PointLight(radius:0.1, intensity:2.1, shadow:Scene3D.Shadow(softness:1.1))
+            ..falloff = 37.0))
+}
+
+func inspect_inner_corner(world:&ECS.World, device:@GPU.Device, surface:@GPU.Surface,
+    renderer:@Renderer, probe:&LitPlaneProbe, controller:&Application.Controller) {
+    let pixels = read_scene(device, surface, renderer)
+    if probe.frame == 0 {
+        probe.reference = pixels
+        for entity in world.entities() {
+            if world.has<Scene3D.Mesh>(entity) {
+                world.update<Scene3D.Mesh>(entity, func(mesh:&Scene3D.Mesh) { mesh.casts_shadows = true })
+            }
+        }
+    } else {
+        var worst = 0
+        var x = 36
+        while x < 74 {
+            let index = (64 * 128 + x) * 4
+            let reference = probe.reference[index] as int
+            assert(reference > 100)
+            let loss = reference - (pixels[index] as int)
+            if loss > worst { worst = loss }
+            x++
+        }
+        print("Inner corner frame $(probe.frame) maximum light loss $(worst)")
+        assert(worst <= 3)
+        if probe.frame == 2 { controller.stop(); return }
+        for entity in world.entities() {
+            if world.has<Scene3D.PointLight>(entity) {
+                world.update<Scene3D.Transform>(entity, func(transform:&Scene3D.Transform) {
+                    transform.position.x = -0.004
+                })
+            }
+        }
+    }
+    probe.frame++
+}
+
+test "a riser beyond the point shadow face overlap cannot darken the tread" {
+    var application = Application()
+    application.add_plugin(WindowPlugin(WindowPlugin.Settings()
+        ..width = 128 ..height = 128 ..hidden = true))
+    application.add_plugin(Rendering.Plugin(Rendering.Plugin.Settings(
+        antialiasing:Rendering.Antialiasing.none, presentation:false)))
+    application.add_plugin(Scene3D.Plugin(cache_shadows:true))
+    application.add_resource(LitPlaneProbe())
+    application.add_system(Application.Schedule.startup, create_inner_corner)
+    application.add_after_system(Application.Schedule.render, inspect_inner_corner)
+    assert(application.run() == 0)
+}

@@ -315,6 +315,11 @@ their six faces using the longest point light range and the width of the
 sun projection. It packs them below the sun map when this gives the sun
 more pixels than a uniform grid.
 
+The renderer blends adjacent faces only within the overlap of their
+91-degree projections. Near a tile edge, the filter radius shrinks to
+keep bilinear taps inside the tile. This prevents a riser beyond the
+lit point from shadowing the tread at a seam.
+
 Soft point shadows probe the center and perimeter of the filter. If all five
 comparisons are fully lit or all are fully shaded, filtering stops early.
 Otherwise it completes all sixteen taps. For sunlight, if all eight probes and the center are in shadow, the
