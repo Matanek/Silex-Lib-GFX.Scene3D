@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Le cache d’ombres met à jour les seules faces dont la projection change lorsque les objets et la disposition de l’atlas restent stables. La scène HDR accepte une hauteur maximale et un MSAA indépendants de la sortie.
+
 - Le ciel procédural calcule la diffusion solaire dans une couche de cumulus et anime les filaments proches à une vitesse distincte.
 
 - Ajout de la composition HDR optionnelle avec halo et étalonnage, du relief de surface, des trouées dans les ombres du feuillage, du vent sur les normales et du rebond diffus près du sol.

@@ -315,11 +315,12 @@ their six faces using the longest point light range and the width of the
 sun projection. It packs them below the sun map when this gives the sun
 more pixels than a uniform grid.
 
-`Scene3D.Plugin(cache_shadows:true)` lets the renderer reuse the atlas across
-frames. Changes to light projections, caster geometry or transforms trigger
-a redraw. Camera-dependent cascades and shadow-casting Canvas panels prevent
-reuse. Caching is off by default. When the atlas is reused, shadow draw
-counters read zero.
+With `Scene3D.Plugin(cache_shadows:true)`, moving a point light clears and
+redraws only its six faces when the atlas layout and casters stay stable.
+Shadow counters include one clear triangle per updated face and read zero
+when the entire atlas is reused. Changes to caster geometry or transforms
+require a full redraw. Camera-dependent cascades and shadow-casting Canvas
+panels prevent reuse. Caching is off by default.
 
 ## Automatic batching
 
@@ -506,6 +507,12 @@ by half every 1.82 world units.
 the final display transform. Direct rendering remains the default and takes
 over if the format or required sample count is unavailable. The target clears
 to black without a sky and keeps its depth internal. Draw UI after this pass.
+
+The plugin's `hdr_max_height` caps the internal height in pixels while
+preserving aspect ratio. Zero keeps native resolution. Use `hdr_samples`
+to select scene MSAA independently of output MSAA. The scene inherits the
+output sample count if the request is absent or unsupported. Composition
+and UI retain the window resolution.
 
 In HDR mode, `ToneMapping.bloom` sets the halo strength across three scales.
 Zero skips all three filter passes. `ToneMapping.grading` ranges from 0 to 1

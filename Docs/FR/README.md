@@ -246,12 +246,15 @@ le moteur dimensionne leurs six faces selon la plus grande portée et la
 largeur de la zone solaire. Il les range sous la carte du soleil si cette
 disposition lui donne plus de pixels que la grille uniforme.
 
-`Scene3D.Plugin(cache_shadows:true)` permet de réutiliser l’atlas entre
-les images. Le moteur le recalcule quand les projections lumineuses, les
-maillages ou les transformations des objets qui projettent les ombres
-changent. Les cascades liées à la caméra et les panneaux Canvas projetant
-des ombres empêchent cette réutilisation. Le cache est désactivé par défaut.
-Lorsqu’il est réutilisé, les compteurs d’ombres indiquent zéro dessin.
+Avec `Scene3D.Plugin(cache_shadows:true)`, le déplacement d’une lumière
+ponctuelle entraîne uniquement le nettoyage et le dessin de ses six faces
+si la disposition de l’atlas et les objets projetant des ombres restent
+stables. Les compteurs incluent un triangle de nettoyage par face mise
+à jour et restent à zéro quand tout l’atlas est réutilisé. Un changement
+de géométrie ou de transformation d’un objet projetant des ombres impose
+un recalcul complet. Les cascades liées à la caméra et les panneaux Canvas
+projetant des ombres empêchent la réutilisation. Le cache est désactivé
+par défaut.
 
 ## Ombres solaires ajustées à la caméra
 
@@ -438,6 +441,13 @@ avant la conversion finale vers l’écran. Le rendu direct reste le choix par
 défaut et prend le relais si le format ou le nombre d’échantillons requis
 est indisponible. La cible a un fond noir en l’absence de ciel et sa profondeur
 reste interne à la scène. Dessinez les interfaces après cette passe.
+
+Le paramètre `hdr_max_height` du plugin limite la hauteur interne en pixels
+en conservant les proportions. Zéro conserve la résolution native. Le
+paramètre `hdr_samples` permet de choisir le MSAA de la scène indépendamment
+de la sortie. Si la valeur est absente ou indisponible, la scène reprend
+le nombre d’échantillons de la sortie. La composition et l’interface
+conservent la résolution de la fenêtre.
 
 En HDR, `ToneMapping.bloom` règle l’intensité du halo sur trois résolutions.
 À zéro, le moteur saute les trois passes de filtrage. `ToneMapping.grading`

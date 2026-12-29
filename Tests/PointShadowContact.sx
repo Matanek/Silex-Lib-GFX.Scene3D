@@ -221,6 +221,7 @@ func create_steps(world:&ECS.World, meshes:&Scene3D.Meshes) {
 }
 
 struct StepProbe {
+    var full_triangles:int = 0
     var frame:int = 0
     var shaded:int = -1
 }
@@ -236,6 +237,7 @@ func inspect_steps(world:&ECS.World, device:@GPU.Device, surface:@GPU.Surface,
     let draws = host.stats().shadow_draw_calls()
     if probe.frame == 0 {
         assert(draws > 0 && upper > lower + 20)
+        probe.full_triangles = host.stats().shadow_triangles()
         probe.shaded = lower
     } elif probe.frame == 1 {
         assert(draws == 0 && lower == probe.shaded)
@@ -248,6 +250,10 @@ func inspect_steps(world:&ECS.World, device:@GPU.Device, surface:@GPU.Surface,
         }
     } elif probe.frame == 2 {
         assert(draws > 0 && lower > probe.shaded + 10)
+        // Six tile clears add six triangles. Exclude them when comparing caster work.
+        let partial = host.stats().shadow_triangles() - 6
+        print("Shadow caster triangles full=$(probe.full_triangles) moved light=$(partial)")
+        assert(partial > 0 && partial < probe.full_triangles)
         for entity in world.entities() {
             if world.has<Scene3D.Mesh>(entity) && world.get<Scene3D.Transform>(entity).position.y > 0.0 {
                 world.update<Scene3D.Transform>(entity, func(transform:&Scene3D.Transform) {
@@ -256,7 +262,7 @@ func inspect_steps(world:&ECS.World, device:@GPU.Device, surface:@GPU.Surface,
             }
         }
     } elif probe.frame == 3 {
-        assert(draws > 0)
+        assert(draws > 0 && host.stats().shadow_triangles() == probe.full_triangles)
         for entity in world.entities() {
             if world.has<Scene3D.PointLight>(entity) {
                 world.update<Scene3D.Transform>(entity, func(transform:&Scene3D.Transform) {

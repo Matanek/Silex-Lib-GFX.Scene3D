@@ -162,6 +162,8 @@ package class Renderer {
     private var shadow_uniform:str
     private var tone_mapping_uniform:str
     private var skybox_background_uniform:str
+    private let requested_samples:GPU.Samples?
+    private let hdr_max_height:int
     private let hdr_requested:bool
     private var hdr_samples:GPU.Samples = GPU.Samples.one
     private var compose:GPU.GraphicsPipeline? = null
@@ -170,6 +172,8 @@ package class Renderer {
     private var hdr_msaa:GPU.Texture? = null
     private var levels:GPU.Texture[] = []
     private let cache_shadows:bool
+    private var tile_clear:GPU.GraphicsPipeline? = null
+    private var dirty_faces:bool[] = []
     private var cached_faces:Shadows.Face[] = []
     private var cached_batch_count:int = -1
     private var shadow_texture:GPU.Texture? = null
@@ -198,7 +202,9 @@ package class Renderer {
     private var sprite_instance_capacity:int
     private var sprite_instance_packed:str
 
-    init(cache_shadows:bool = false, hdr:bool = false) {
+    init(cache_shadows:bool = false, hdr:bool = false, hdr_samples:GPU.Samples? = null, hdr_max_height:int = 0) {
+        self.requested_samples = hdr_samples
+        self.hdr_max_height = hdr_max_height
         self.hdr_requested = hdr
         self.cache_shadows = cache_shadows
         self.meshes = []
@@ -234,21 +240,28 @@ package class Renderer {
     func start(
         device:@GPU.Device,
         surface:@GPU.Surface,
-        samples:GPU.Samples,
+        output_samples:GPU.Samples,
         catalog:&Meshes,
         depth_format:GPU.TextureFormat
     ) {
         self.frame_depth_format = depth_format
         self.shadow_depth_format = best_shadow_depth_format(device)
         var format = surface.format()
+        var samples = output_samples
         if self.hdr_requested && device.supports(GPU.TextureFormat.rgba16_float, samples) &&
             device.supports(GPU.TextureFormat.rgba16_float, GPU.TextureUsage(sampled:true, color_target:true)) {
+            if let requested = self.requested_samples {
+                if device.supports(depth_format, requested) &&
+                    device.supports(GPU.TextureFormat.rgba16_float, requested) {
+                    samples = requested
+                }
+            }
             self.hdr_samples = samples
             let output:GPU.ColorTargetFormat[] = [GPU.ColorTargetFormat(format:format)]
             self.compose = device.graphics_pipeline(
                 GPU.ShaderProgram.hlsl(file:"../Shaders/Bloom.hlsl", fragment:"compose_main"),
                 GPU.GraphicsPipelineSettings(rasterizer:GPU.RasterizerState(cull:GPU.Cull.none),
-                    multisample:GPU.MultisampleState(samples:samples),
+                    multisample:GPU.MultisampleState(samples:output_samples),
                     depth_stencil:GPU.DepthStencilState(depth_test:false, depth_write:false),
                     color_targets:output, depth_stencil_format:depth_format, name:"GFX.Scene3D HDR output"))
             format = GPU.TextureFormat.rgba16_float
@@ -278,6 +291,14 @@ package class Renderer {
         self.panel_transparent_double_sided_pipeline = forward_pipeline(
             device, format, true, true, samples, depth_format, true
         )
+        if self.cache_shadows {
+            self.tile_clear = device.graphics_pipeline(
+                GPU.ShaderProgram.hlsl(file:"../Shaders/ClearShadow.hlsl"),
+                GPU.GraphicsPipelineSettings(rasterizer:GPU.RasterizerState(cull:GPU.Cull.none),
+                    depth_stencil:GPU.DepthStencilState(depth_compare:GPU.Compare.always,
+                        depth_test:true, depth_write:true),
+                    depth_stencil_format:self.shadow_depth_format, name:"GFX.Scene3D clear shadow tile"))
+        }
         self.shadow_pipeline = shadow_pipeline(
             device, false, false, self.shadow_depth_format
         )
@@ -304,7 +325,7 @@ package class Renderer {
         )
         self.gizmo_pipeline = gizmo_pipeline(device, format, samples, depth_format)
         self.skybox_pipeline = background_pipeline(device, format, samples, depth_format, false)
-        self.occlusion_preview = background_pipeline(device, surface.format(), samples, depth_format, true)
+        self.occlusion_preview = background_pipeline(device, surface.format(), output_samples, depth_format, true)
         self.sprite_pipeline = sprite_pipeline(device, format, samples, depth_format)
         if self.grid != null {
             self.grid_pipeline = grid_pipeline(device, format, samples, depth_format)
@@ -686,6 +707,10 @@ package class Renderer {
 
     func set_viewport(size:Math.Vec2) {
         self.viewport = size
+        if self.compose != null && self.hdr_max_height > 0 && size.y > self.hdr_max_height as float {
+            let height = self.hdr_max_height as float
+            self.viewport = Math.Vec2(Math.max(1.0, Math.round(size.x * height / size.y)), height)
+        }
     }
 
     func set_tone_mapping(value:ToneMapping) {
@@ -1472,7 +1497,8 @@ package class Renderer {
     // A fixed atlas survives camera motion. Cascades also cull by camera
     // distance, and Canvas masks may change without a new mesh revision.
     private func reuse_shadow_atlas() bool {
-        var reusable = self.shadow_texture != null && self.cached_batch_count == self.active_batches &&
+        self.dirty_faces.clear()
+        var stable = self.shadow_texture != null && self.cached_batch_count == self.active_batches &&
             self.cached_faces.count() == self.shadows.face_count()
         self.cached_batch_count = -1
         var index = 0
@@ -1480,31 +1506,39 @@ package class Renderer {
             var batch = self.batches[index]
             if batch.settings.casts_shadows {
                 if batch.settings.canvas_panel { return false }
-                if batch.models_changed { reusable = false }
+                if batch.models_changed { stable = false }
             }
             index++
         }
+        var changed = false
         index = 0
         for face in self.shadows.all_faces() {
-            if face.split_far > 0.0 { return false }
-            if reusable {
+            if face.split_far > 0.0 {
+                self.dirty_faces.clear()
+                return false
+            }
+            if stable {
                 let old = self.cached_faces[index]
                 if old.point != face.point || old.face_index != face.face_index ||
-                    old.atlas_rect.x != face.atlas_rect.x || old.atlas_rect.z != face.atlas_rect.z ||
-                    old.atlas_rect.w != face.atlas_rect.w ||
-                    old.light_position_range.w != face.light_position_range.w ||
-                    !same_matrix(old.view_projection, face.view_projection) {
-                    reusable = false
+                    old.atlas_rect.x != face.atlas_rect.x || old.atlas_rect.y != face.atlas_rect.y ||
+                    old.atlas_rect.z != face.atlas_rect.z || old.atlas_rect.w != face.atlas_rect.w {
+                    stable = false
+                } else {
+                    let dirty = old.light_position_range.w != face.light_position_range.w ||
+                        !same_matrix(old.view_projection, face.view_projection)
+                    self.dirty_faces.append(dirty)
+                    if dirty { changed = true }
                 }
             }
             index++
         }
         self.cached_batch_count = self.active_batches
-        if !reusable {
-            self.cached_faces.clear()
-            for face in self.shadows.all_faces() { self.cached_faces.append(face) }
-        }
-        return reusable
+        if stable && !changed { return true }
+        // An empty mask requests a full clear when layout or casters changed.
+        if !stable { self.dirty_faces.clear() }
+        self.cached_faces.clear()
+        for face in self.shadows.all_faces() { self.cached_faces.append(face) }
+        return false
     }
 
     private func render_shadows(device:@GPU.Device, panels:&CanvasPanels) {
@@ -1518,21 +1552,37 @@ package class Renderer {
         if let texture = self.shadow_texture {
             var commands = device.commands()
             commands.record_shadows()
+            var load = GPU.Load.clear
+            if self.dirty_faces.count() > 0 {
+                load = GPU.Load.preserve
+            }
             var colors:GPU.ColorTarget[] = []
             var pass = commands.render(colors, GPU.DepthTarget(
                 texture:texture,
                 clear_depth:1.0,
-                depth_load:GPU.Load.clear,
+                depth_load:load,
                 depth_store:GPU.Store.preserve,
                 cycle:false
             ))
             let extent = self.shadow_atlas_size as float
+            var slot = 0
             for face in self.shadows.all_faces() {
+                if self.dirty_faces.count() > 0 {
+                    let dirty = self.dirty_faces[slot]
+                    slot++
+                    if !dirty { continue }
+                }
                 let tile = (face.atlas_rect.x * extent) as int
                 let x = (face.atlas_rect.z * extent) as int
                 let y = (face.atlas_rect.w * extent) as int
                 pass.viewport(x as float, y as float, tile as float, tile as float)
                 pass.scissor(x, y, tile, tile)
+                if load == GPU.Load.preserve {
+                    if let clear = self.tile_clear {
+                        pass.bind(clear)
+                        pass.draw(3)
+                    }
+                }
                 var shadow_matrix = Packing.matrix(face.view_projection)
                 pass.vertex_uniform(0, shadow_matrix, 64)
                 if face.point {

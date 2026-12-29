@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Cached shadows update only faces whose projection changes while casters and atlas layout stay stable. HDR scenes can set a height limit and MSAA independently of the output.
+
 - Procedural skies integrate sunlight through a cumulus layer and move nearby wisps at a different speed.
 
 - Added optional HDR composition with bloom and grading, surface relief, gaps in foliage shadows, wind-driven normals and approximate ground bounce.

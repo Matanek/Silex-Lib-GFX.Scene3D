@@ -292,17 +292,25 @@ func inspect_bloom(device:@GPU.Device, surface:@GPU.Surface,
     }
 }
 
-test "HDR bloom spreads emission only while enabled" {
+func check_bloom(plugin:Scene3D.Plugin) {
     var application = Application()
     application.add_plugin(WindowPlugin(WindowPlugin.Settings()
         ..width = 128 ..height = 128 ..hidden = true))
     application.add_plugin(Rendering.Plugin(Rendering.Plugin.Settings(
         antialiasing:Rendering.Antialiasing.none, presentation:false)))
     application.add_resource(Scene3D.ToneMapping.aces()..bloom = 0.22)
-    application.add_plugin(Scene3D.Plugin(hdr:true))
+    application.add_plugin(plugin)
     application.add_system(Application.Schedule.startup, create_emitter)
     application.add_after_system(Application.Schedule.render, inspect_bloom)
     assert(application.run() == 0)
+}
+
+test "HDR bloom spreads emission only while enabled" {
+    check_bloom(Scene3D.Plugin(hdr:true))
+}
+
+test "scaled HDR with scene MSAA composes onto a single-sample output" {
+    check_bloom(Scene3D.Plugin(hdr:true, hdr_samples:GPU.Samples.four, hdr_max_height:96))
 }
 
 func inspect_gaps(device:@GPU.Device, surface:@GPU.Surface,
