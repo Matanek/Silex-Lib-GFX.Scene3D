@@ -804,6 +804,7 @@ float3 sun_scattering(int slot, float3 position, float3 viewDirection) {
 }
 
 float3 tone_map(float3 color) {
+    if (toneMappingSettings.x < -0.5) return max(color, 0.0);
     color = max(color, 0.0) * exp2(toneMappingSettings.y);
     if (toneMappingSettings.x < 0.5) return saturate(color);
     if (toneMappingSettings.x < 1.5) {
@@ -892,7 +893,7 @@ float4 shade_surface(VertexOutput input, bool frontFace, bool allowClip, bool ss
         normalTransform,
         textureRotationsA.y
     );
-    const float3 normal = mapped_normal(
+    float3 normal = mapped_normal(
         input.worldPosition,
         geometryNormal,
         normalUv,
@@ -942,6 +943,25 @@ float4 shade_surface(VertexOutput input, bool frontFace, bool allowClip, bool ss
             + 0.4 * grain(p * 33.0) * (1.0 - smoothstep(0.012, 0.03, footprint));
         albedo *= max(0.0, 1.0 + saturate(textureRotationsB.z) * variation);
     }
+    // A height gradient changes the light response without dirtying the albedo.
+    if (cameraPosition.w > 0.0) {
+        float3 p = input.worldPosition;
+        float fade = 1.0 - smoothstep(0.018, 0.08, length(fwidth(p)));
+        float height = (grain(p * 6.5) + 0.27 * grain(p * 27.0)) * 0.009;
+        float3 dx = cross(ddy(p), normal);
+        float3 dy = cross(normal, ddx(p));
+        float determinant = dot(ddx(p), dx);
+        float3 gradient = (dx * ddx(height) + dy * ddy(height)) *
+            sign(determinant) / max(abs(determinant), 1e-10);
+        normal = normalize(normal - gradient * fade * saturate(cameraPosition.w));
+    }
+    if (materialEmission.w > 0.0) {
+        float2 p = input.worldPosition.xz;
+        float phase = lightingSettings.z;
+        float wave = sin(dot(p, float2(1.6, 0.75)) - phase) *
+                     sin(dot(p, float2(-0.4, 1.2)) - phase * 0.5);
+        normal = normalize(normal + float3(0.13, 0.0, 0.04) * wave * saturate(materialEmission.w));
+    }
     const bool unlit = materialSettings.w > 1.5;
     if (unlit) {
         const float3 mapped = tone_map(albedo);
@@ -962,6 +982,12 @@ float4 shade_surface(VertexOutput input, bool frontFace, bool allowClip, bool ss
         metallic,
         roughness
     ) * occlusion;
+    // Approximate diffuse ground reflection around a level outdoor floor.
+    if (lightingSettings.w > 0.0) {
+        float falloff = exp2(-abs(input.worldPosition.y) * 0.55) * saturate(0.5 - 0.5 * normal.y);
+        color += albedo * (1.0 - metallic) * occlusion * float3(1.0, 0.83, 0.54)
+            * (lightingSettings.w * falloff);
+    }
     const int count = min((int)lightingSettings.x, 16);
     // Build the cheap reach mask separately from the divergent shadow loop.
     uint mask = (1u << count) - 1u;

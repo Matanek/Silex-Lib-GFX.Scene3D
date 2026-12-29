@@ -94,6 +94,8 @@ public struct Tables {
 }
 
 public struct ToneMapping {
+    var bloom:float = 0.0
+    var grading:float = 0.0
     var method:Operator
     var filmic_look:FilmicLook
     var agx_look:AgXLook

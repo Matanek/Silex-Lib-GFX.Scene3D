@@ -64,14 +64,19 @@ float3 clouds(float3 sky, float3 direction, float3 sun, float daylight) {
     if (cover <= 0.0 || direction.y <= 0.01 || daylight <= 0.0) return sky;
     float2 p = direction.xz * (2.4 / sqrt(direction.y * direction.y + 0.045));
     p += float2(environmentSunGlow.w, 3.17);
-    float field = cloud_field(p);
+    float2 drift = float2(environmentSunGlow.w, 0.0);
+    float wisps = cloud_field((p - drift * 0.7) * float2(0.86, 3.8) + 7.2);
+    sky = lerp(sky, float3(0.86, 0.91, 1.0) * environmentDayZenith.a,
+        smoothstep(0.55, 0.81, wisps) * cover * daylight * smoothstep(0.1, 0.55, direction.y) * 0.42);
+    float field = cloud_field(p * 1.18);
+    p *= 1.18;
     float threshold = lerp(0.82, 0.24, cover);
     float opacity = smoothstep(threshold - 0.045, threshold + 0.075, field)
         * smoothstep(0.01, 0.16, direction.y) * smoothstep(0.0, 0.15, cover);
     if (opacity <= 0.0) return sky;
     float edge = field - cloud_field(p + 0.14 * (sun.xz - direction.xz * sun.y));
-    float light = saturate(0.45 + edge * 4.5 + 0.18 * direction.y);
-    float3 cloud = lerp(float3(0.36, 0.43, 0.62), float3(2.6, 2.0, 1.58), light * light);
+    float light = saturate(0.37 + edge * 4.5 + 0.18 * direction.y + 0.22 * saturate(dot(direction, sun)));
+    float3 cloud = lerp(float3(0.27, 0.34, 0.56), float3(2.8, 1.95, 1.35), light * light);
     return lerp(sky, cloud * environmentDayZenith.a, opacity * daylight * 0.96);
 }
 
@@ -169,6 +174,7 @@ float3 environment_radiance(float3 direction) {
 }
 
 float3 tone_map(float3 color) {
+    if (toneMappingSettings.x < -0.5) return max(color, 0.0);
     color = max(color, 0.0) * exp2(toneMappingSettings.y);
     if (toneMappingSettings.x < 0.5) color = saturate(color);
     else if (toneMappingSettings.x < 1.5) {

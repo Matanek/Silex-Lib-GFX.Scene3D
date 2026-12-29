@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Added optional HDR composition with bloom and grading, surface relief, gaps in foliage shadows, wind-driven normals and approximate ground bounce.
+
 - Optional single scattering uses the sun shadow map along the camera ray.
 
 - Materials support world-space mottling and diffuse translucency for foliage.

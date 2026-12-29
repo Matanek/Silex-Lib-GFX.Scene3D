@@ -485,3 +485,26 @@ Use it on static terrain or stone, since moving objects would slide through
 the pattern. `Material.translucency` lets thin surfaces receive diffuse light
 from behind, subject to the same shadow test. It leaves opacity and specular
 lighting unchanged. Both controls range from 0 to 1 and default to 0.
+
+`Material.relief` perturbs normals using a fixed world-space pattern.
+`Material.shadow_gaps` opens gaps in projected foliage shadows while keeping
+the silhouette opaque. Point light shadows remain solid.
+`Material.wind_response` modulates normals using `Skybox.wind_phase` in
+radians. Vertices and shadows stay fixed. All three material controls range
+from 0 to 1 and default to 0.
+
+For outdoor scenes with a level floor, `Skybox.ground_bounce` approximates
+warm diffuse reflection near Y = 0. Its intensity defaults to zero and falls
+by half every 1.82 world units.
+
+## HDR composition
+
+`Scene3D.Plugin(hdr:true)` renders the 3D scene into an RGBA16F target before
+the final display transform. Direct rendering remains the default and takes
+over if the format or required sample count is unavailable. The target clears
+to black without a sky and keeps its depth internal. Draw UI after this pass.
+
+In HDR mode, `ToneMapping.bloom` sets the halo strength across three scales.
+Zero skips all three filter passes. `ToneMapping.grading` ranges from 0 to 1
+and cools shadows while warming highlights. Both effects default to zero.
+The isolated SSAO view bypasses both.

@@ -17,3 +17,10 @@ test "compile the built-in Scene3D skybox shader" {
     assert(layout.vertex.entry == "vertex_main")
     assert(layout.fragment.entry == "fragment_main")
 }
+
+test "compile HDR downsampling and composition" {
+    let down = GPU.ShaderProgram.hlsl(file:"../Shaders/Bloom.hlsl")
+    let compose = GPU.ShaderProgram.hlsl(file:"../Shaders/Bloom.hlsl", fragment:"compose_main")
+    assert(down.layout().fragment.entry == "fragment_main")
+    assert(compose.layout().fragment.entry == "compose_main")
+}

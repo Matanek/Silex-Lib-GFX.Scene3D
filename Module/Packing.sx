@@ -158,8 +158,8 @@ func material(
         value.occlusion,
         value.emission_intensity
     ))
-    write_color(address, 16, value.emission)
-    write_vec4(address, 32, Math.Vec4(camera_position, 1.0))
+    write_color_vec4(address, 16, value.emission, value.wind_response)
+    write_vec4(address, 32, Math.Vec4(camera_position, value.relief))
     var flags = 0.0
     if double_sided { flags += 1.0 }
     if unlit { flags += 2.0 }
@@ -227,7 +227,7 @@ func refresh_lighting(bytes:&str, frame:@LightingFrame, skybox:Skybox) {
     ensure_storage(bytes, 1488)
     let address = C.address_bits(C.mutable_string_pointer(bytes))
     write_color(address, 0, frame.ambient())
-    write_vec4(address, 16, Math.Vec4(frame.count() as float, skybox.sun_scattering, 0.0, 0.0))
+    write_vec4(address, 16, Math.Vec4(frame.count() as float, skybox.sun_scattering, skybox.wind_phase, skybox.ground_bounce))
     var index = 0
     for light in frame.all() {
         let offset = 32 + index * 80
@@ -371,6 +371,10 @@ func tone_mapping(value:ToneMapping) str {
     var bytes = "\0"
     refresh_tone_mapping(bytes, value)
     return bytes
+}
+
+func defer_tone_mapping(bytes:&str, offset:int) {
+    write_float(C.address_bits(C.mutable_string_pointer(bytes)), offset, -1.0)
 }
 
 func refresh_tone_mapping(bytes:&str, value:ToneMapping) {

@@ -162,6 +162,13 @@ package class Renderer {
     private var shadow_uniform:str
     private var tone_mapping_uniform:str
     private var skybox_background_uniform:str
+    private let hdr_requested:bool
+    private var hdr_samples:GPU.Samples = GPU.Samples.one
+    private var compose:GPU.GraphicsPipeline? = null
+    private var downsample:GPU.GraphicsPipeline? = null
+    private var hdr_depth:GPU.Texture? = null
+    private var hdr_msaa:GPU.Texture? = null
+    private var levels:GPU.Texture[] = []
     private let cache_shadows:bool
     private var cached_faces:Shadows.Face[] = []
     private var cached_batch_count:int = -1
@@ -191,7 +198,8 @@ package class Renderer {
     private var sprite_instance_capacity:int
     private var sprite_instance_packed:str
 
-    init(cache_shadows:bool = false) {
+    init(cache_shadows:bool = false, hdr:bool = false) {
+        self.hdr_requested = hdr
         self.cache_shadows = cache_shadows
         self.meshes = []
         self.images = []
@@ -232,25 +240,43 @@ package class Renderer {
     ) {
         self.frame_depth_format = depth_format
         self.shadow_depth_format = best_shadow_depth_format(device)
-        self.occluded_pipeline = forward_pipeline(device, surface, false, false, samples, depth_format, occluded:true)
-        self.occluded_double_sided = forward_pipeline(device, surface, true, false, samples, depth_format, occluded:true)
-        self.pipeline = forward_pipeline(device, surface, false, false, samples, depth_format)
-        self.double_sided_pipeline = forward_pipeline(device, surface, true, false, samples, depth_format)
-        self.masked_pipeline = forward_pipeline(device, surface, false, false, samples, depth_format, masked:true)
-        self.masked_double_sided_pipeline = forward_pipeline(device, surface, true, false, samples, depth_format, masked:true)
-        self.transparent_pipeline = forward_pipeline(device, surface, false, true, samples, depth_format)
+        var format = surface.format()
+        if self.hdr_requested && device.supports(GPU.TextureFormat.rgba16_float, samples) &&
+            device.supports(GPU.TextureFormat.rgba16_float, GPU.TextureUsage(sampled:true, color_target:true)) {
+            self.hdr_samples = samples
+            let output:GPU.ColorTargetFormat[] = [GPU.ColorTargetFormat(format:format)]
+            self.compose = device.graphics_pipeline(
+                GPU.ShaderProgram.hlsl(file:"../Shaders/Bloom.hlsl", fragment:"compose_main"),
+                GPU.GraphicsPipelineSettings(rasterizer:GPU.RasterizerState(cull:GPU.Cull.none),
+                    multisample:GPU.MultisampleState(samples:samples),
+                    depth_stencil:GPU.DepthStencilState(depth_test:false, depth_write:false),
+                    color_targets:output, depth_stencil_format:depth_format, name:"GFX.Scene3D HDR output"))
+            format = GPU.TextureFormat.rgba16_float
+            let targets:GPU.ColorTargetFormat[] = [GPU.ColorTargetFormat(format:format)]
+            self.downsample = device.graphics_pipeline(
+                GPU.ShaderProgram.hlsl(file:"../Shaders/Bloom.hlsl"),
+                GPU.GraphicsPipelineSettings(rasterizer:GPU.RasterizerState(cull:GPU.Cull.none),
+                    color_targets:targets, name:"GFX.Scene3D bloom"))
+        }
+        self.occluded_pipeline = forward_pipeline(device, format, false, false, samples, depth_format, occluded:true)
+        self.occluded_double_sided = forward_pipeline(device, format, true, false, samples, depth_format, occluded:true)
+        self.pipeline = forward_pipeline(device, format, false, false, samples, depth_format)
+        self.double_sided_pipeline = forward_pipeline(device, format, true, false, samples, depth_format)
+        self.masked_pipeline = forward_pipeline(device, format, false, false, samples, depth_format, masked:true)
+        self.masked_double_sided_pipeline = forward_pipeline(device, format, true, false, samples, depth_format, masked:true)
+        self.transparent_pipeline = forward_pipeline(device, format, false, true, samples, depth_format)
         self.transparent_double_sided_pipeline = forward_pipeline(
             device,
-            surface,
+            format,
             true,
             true,
             samples, depth_format
         )
         self.panel_transparent_pipeline = forward_pipeline(
-            device, surface, false, true, samples, depth_format, true
+            device, format, false, true, samples, depth_format, true
         )
         self.panel_transparent_double_sided_pipeline = forward_pipeline(
-            device, surface, true, true, samples, depth_format, true
+            device, format, true, true, samples, depth_format, true
         )
         self.shadow_pipeline = shadow_pipeline(
             device, false, false, self.shadow_depth_format
@@ -276,12 +302,12 @@ package class Renderer {
         self.panel_double_sided_point_shadow_pipeline = canvas_panel_shadow_pipeline(
             device, true, true, self.shadow_depth_format
         )
-        self.gizmo_pipeline = gizmo_pipeline(device, surface, samples, depth_format)
-        self.skybox_pipeline = background_pipeline(device, surface, samples, depth_format, false)
-        self.occlusion_preview = background_pipeline(device, surface, samples, depth_format, true)
-        self.sprite_pipeline = sprite_pipeline(device, surface, samples, depth_format)
+        self.gizmo_pipeline = gizmo_pipeline(device, format, samples, depth_format)
+        self.skybox_pipeline = background_pipeline(device, format, samples, depth_format, false)
+        self.occlusion_preview = background_pipeline(device, surface.format(), samples, depth_format, true)
+        self.sprite_pipeline = sprite_pipeline(device, format, samples, depth_format)
         if self.grid != null {
-            self.grid_pipeline = grid_pipeline(device, surface, samples, depth_format)
+            self.grid_pipeline = grid_pipeline(device, format, samples, depth_format)
         }
         self.ensure_shadow_resources(device, 1)
         self.material_sampler = device.sampler(GPU.SamplerSettings(
@@ -394,6 +420,7 @@ package class Renderer {
                 shadow_cascades:mesh.shadow_cascades
             )
         }
+        settings.shadow_gaps = material.shadow_gaps
         let position = transform.position
         let parent = transform.matrix()
         var instance_cache = -1
@@ -541,6 +568,10 @@ package class Renderer {
             self.skybox,
             self.tone_mapping
         )
+        if self.compose != null {
+            Packing.defer_tone_mapping(tone_mapping_uniform, 0)
+            Packing.defer_tone_mapping(skybox_background_uniform, 256)
+        }
         self.lighting_uniform = lighting_uniform
         self.shadow_uniform = shadow_uniform
         self.tone_mapping_uniform = tone_mapping_uniform
@@ -548,6 +579,10 @@ package class Renderer {
         self.prepare_gizmos(device)
         self.render_shadows(device, panels)
         if self.uses_occlusion() { self.render_occlusion(device) }
+        if self.compose != null && self.camera_ready && self.viewport.x > 0.0 && self.viewport.y > 0.0 &&
+            !(self.occlusion.visualize && self.uses_occlusion()) {
+            self.render_hdr(device)
+        }
         self.prune_instance_models()
     }
 
@@ -677,6 +712,86 @@ package class Renderer {
                 }
             }
         }
+        if let pipeline = self.compose {
+            if let sampler = self.linear_clamp_sampler {
+                if self.levels.count() == 0 { return }
+                pass.bind(pipeline)
+                var slot = 0
+                while slot < 4 {
+                    var level = slot
+                    if self.tone_mapping.bloom <= 0.0 { level = 0 }
+                    pass.fragment_sampler(slot, self.levels[level], sampler)
+                    slot++
+                }
+                self.post_parameters(pass, 0.0)
+                pass.draw(3)
+            }
+            return
+        }
+        self.draw_scene(pass)
+    }
+
+    private func post_parameters(pass:@GPU.RenderPass, extract:float) {
+        let tone = self.tone_mapping
+        var parameters = Packing.vector(Math.Vec4(tone.method.raw_value as float, tone.exposure, tone.white_point, 0.0))
+        parameters += Packing.vector(Math.Vec4(tone.bloom, tone.grading, extract, 0.0))
+        pass.fragment_uniform(0, parameters, 32)
+    }
+
+    private func render_hdr(device:@GPU.Device) {
+        var width = self.viewport.x as int
+        var height = self.viewport.y as int
+        if self.levels.count() == 0 || self.levels[0].width() != width || self.levels[0].height() != height {
+            self.hdr_depth = device.texture(GPU.TextureSettings(format:self.frame_depth_format,
+                width:width, height:height, samples:self.hdr_samples,
+                usage:GPU.TextureUsage(depth_stencil_target:true), name:"GFX.Scene3D HDR depth"))
+            if self.hdr_samples != GPU.Samples.one {
+                self.hdr_msaa = device.texture(GPU.TextureSettings(format:GPU.TextureFormat.rgba16_float,
+                    width:width, height:height, samples:self.hdr_samples,
+                    usage:GPU.TextureUsage(color_target:true), name:"GFX.Scene3D HDR MSAA"))
+            }
+            self.levels = []
+            while self.levels.count() < 4 {
+                self.levels.append(device.texture(GPU.TextureSettings(format:GPU.TextureFormat.rgba16_float,
+                    width:width, height:height, usage:GPU.TextureUsage(sampled:true, color_target:true),
+                    name:"GFX.Scene3D HDR pyramid")))
+                width = (width + 1) / 2
+                height = (height + 1) / 2
+            }
+        }
+        var target = GPU.ColorTarget(texture:self.levels[0])
+        if self.hdr_samples != GPU.Samples.one {
+            target.texture = self.hdr_msaa
+            target.resolve = self.levels[0]
+            target.store = GPU.Store.resolve
+        }
+        var commands = device.commands()
+        var colors:GPU.ColorTarget[] = [target]
+        var pass = commands.render(colors, GPU.DepthTarget(texture:self.hdr_depth))
+        self.draw_scene(pass)
+        pass.finish()
+        if self.tone_mapping.bloom > 0.0 {
+            if let pipeline = self.downsample {
+                if let sampler = self.linear_clamp_sampler {
+                    var level = 1
+                    var extract = 1.0
+                    while level < 4 {
+                        var filter = commands.render(GPU.ColorTarget(texture:self.levels[level]))
+                        filter.bind(pipeline)
+                        filter.fragment_sampler(0, self.levels[level - 1], sampler)
+                        self.post_parameters(filter, extract)
+                        filter.draw(3)
+                        filter.finish()
+                        extract = 0.0
+                        level++
+                    }
+                }
+            }
+        }
+        commands.submit()
+    }
+
+    private func draw_scene(pass:@GPU.RenderPass) {
         self.draw_skybox(pass)
         if self.active_batches > 0 {
             var lighting = self.lighting_uniform
@@ -992,6 +1107,7 @@ package class Renderer {
                 batch.settings.casts_shadows != draw.settings.casts_shadows ||
                 batch.settings.double_sided != draw.settings.double_sided ||
                 batch.settings.alpha != draw.settings.alpha ||
+                batch.settings.shadow_gaps != draw.settings.shadow_gaps ||
                 batch.settings.shadow_cascades != draw.settings.shadow_cascades) {
                 self.cached_batch_count = -1
             }
@@ -1446,6 +1562,10 @@ package class Renderer {
                         batch.settings, face.point, panel_mask
                     ) {
                         pass.bind(pipeline)
+                        if !face.point && !panel_mask {
+                            var gaps = Packing.vector(Math.Vec4(batch.settings.shadow_gaps, 0.0, 0.0, 0.0))
+                            pass.fragment_uniform(0, gaps, 16)
+                        }
                         if panel_mask {
                             self.bind_panel_surface(pass, source.panel_surface)
                             var cutoff = Packing.vector(Math.Vec4(
@@ -1941,7 +2061,7 @@ local func compatible_sprites(left:@SpriteDraw, right:@SpriteDraw) bool {
 
 local func sprite_pipeline(
     device:@GPU.Device,
-    surface:@GPU.Surface,
+    format:GPU.TextureFormat,
     samples:GPU.Samples,
     depth_format:GPU.TextureFormat
 ) GPU.GraphicsPipeline {
@@ -1960,7 +2080,7 @@ local func sprite_pipeline(
         GPU.VertexAttribute(location:7, buffer_slot:1, format:GPU.VertexFormat.float_32x4, offset:80)
     ]
     let targets:GPU.ColorTargetFormat[] = [GPU.ColorTargetFormat(
-        format:surface.format(),
+        format:format,
         blend:GPU.BlendState(
             source_color:GPU.BlendFactor.source_alpha,
             destination_color:GPU.BlendFactor.one_minus_source_alpha,
@@ -2081,7 +2201,7 @@ local func position_pipeline(device:@GPU.Device, cull:GPU.Cull, depth_format:GPU
 
 local func forward_pipeline(
     device:@GPU.Device,
-    surface:@GPU.Surface,
+    format:GPU.TextureFormat,
     double_sided:bool,
     transparent:bool,
     samples:GPU.Samples,
@@ -2097,7 +2217,7 @@ local func forward_pipeline(
         var source_color = GPU.BlendFactor.source_alpha
         if premultiplied { source_color = GPU.BlendFactor.one }
         targets.append(GPU.ColorTargetFormat(
-            format:surface.format(),
+            format:format,
             blend:GPU.BlendState(
                 source_color:source_color,
                 destination_color:GPU.BlendFactor.one_minus_source_alpha,
@@ -2107,7 +2227,7 @@ local func forward_pipeline(
             )
         ))
     } else {
-        targets.append(GPU.ColorTargetFormat(format:surface.format()))
+        targets.append(GPU.ColorTargetFormat(format:format))
     }
     var name = "GFX.Scene3D forward meshes"
     if double_sided { name = "GFX.Scene3D double-sided meshes" }
@@ -2232,7 +2352,7 @@ local func best_shadow_depth_format(device:@GPU.Device) GPU.TextureFormat {
 
 local func gizmo_pipeline(
     device:@GPU.Device,
-    surface:@GPU.Surface,
+    format:GPU.TextureFormat,
     samples:GPU.Samples,
     depth_format:GPU.TextureFormat
 ) GPU.GraphicsPipeline {
@@ -2252,7 +2372,7 @@ local func gizmo_pipeline(
         )
     ]
     let targets:GPU.ColorTargetFormat[] = [
-        GPU.ColorTargetFormat(format:surface.format())
+        GPU.ColorTargetFormat(format:format)
     ]
     return device.graphics_pipeline(
         GPU.ShaderProgram.hlsl(file:"../Shaders/LightGizmos.hlsl"),
@@ -2276,12 +2396,12 @@ local func gizmo_pipeline(
 
 local func grid_pipeline(
     device:@GPU.Device,
-    surface:@GPU.Surface,
+    format:GPU.TextureFormat,
     samples:GPU.Samples,
     depth_format:GPU.TextureFormat
 ) GPU.GraphicsPipeline {
     let targets:GPU.ColorTargetFormat[] = [GPU.ColorTargetFormat(
-        format:surface.format(),
+        format:format,
         blend:GPU.BlendState(
             source_color:GPU.BlendFactor.source_alpha,
             destination_color:GPU.BlendFactor.one_minus_source_alpha,
@@ -2309,7 +2429,7 @@ local func grid_pipeline(
 
 local func background_pipeline(
     device:@GPU.Device,
-    surface:@GPU.Surface,
+    format:GPU.TextureFormat,
     samples:GPU.Samples,
     depth_format:GPU.TextureFormat,
     preview:bool
@@ -2321,7 +2441,7 @@ local func background_pipeline(
         label = "GFX.Scene3D SSAO preview"
     }
     let targets:GPU.ColorTargetFormat[] = [
-        GPU.ColorTargetFormat(format:surface.format())
+        GPU.ColorTargetFormat(format:format)
     ]
     return device.graphics_pipeline(
         shader,

@@ -304,8 +304,10 @@ func create_material_scene(world:&ECS.World, meshes:&Scene3D.Meshes) {
         ..with(Scene3D.Transform(position:Math.Vec3(0.0, 0.0, 8.0)))
         ..with(Scene3D.Camera()))
     let materials:Scene3D.Material[] = [Scene3D.Material(), Scene3D.Material(mottling:0.2),
-        Scene3D.Material(translucency:0.2), Scene3D.Material(translucency:0.2)]
-    var x = -1.8
+        Scene3D.Material(translucency:0.2), Scene3D.Material(translucency:0.2),
+        Scene3D.Material()..shadow_gaps = 0.3, Scene3D.Material()..wind_response = 0.5,
+        Scene3D.Material()..relief = 0.7]
+    var x = -3.6
     for material in materials {
         world.spawn(ECS.EntityRecipe()
             ..with(Scene3D.Transform(position:Math.Vec3(x, 0.0, 0.0)))
@@ -315,7 +317,7 @@ func create_material_scene(world:&ECS.World, meshes:&Scene3D.Meshes) {
     }
 }
 
-test "batch only matching mottling and translucency" {
+test "batch only matching surface and canopy settings" {
     var application = test_application("Scene3D material batches")
         ..add_system(Application.Schedule.startup, create_material_scene)
     var resources = application.resources()
@@ -326,6 +328,6 @@ test "batch only matching mottling and translucency" {
     ))
     assert(application.run() == 0)
     let probe = resources.get<Probe>()
-    assert(probe.color_instances == 4)
-    assert(probe.color_draw_calls == 3)
+    assert(probe.color_instances == 7)
+    assert(probe.color_draw_calls == 6)
 }

@@ -12,6 +12,7 @@ package struct DrawSettings {
     let casts_shadows:bool
     let shadow_distance:float
     let shadow_cascades:int
+    var shadow_gaps:float = 0.0
 
     init(
         alpha:GFX.Scene3D.Material.AlphaMode =
@@ -322,6 +323,9 @@ func same_material(left:Material, right:Material) bool {
         left.occlusion == right.occlusion &&
         left.emission == right.emission &&
         left.emission_intensity == right.emission_intensity &&
+        left.shadow_gaps == right.shadow_gaps &&
+        left.relief == right.relief &&
+        left.wind_response == right.wind_response &&
         left.mottling == right.mottling &&
         left.translucency == right.translucency
 }

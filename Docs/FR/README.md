@@ -415,3 +415,27 @@ le sol, car un objet mobile traverserait le motif. `Material.translucency`
 permet aux surfaces fines de recevoir la lumière diffuse par l’arrière,
 avec le même test d’ombre. L’opacité et les reflets restent inchangés.
 Ces deux réglages vont de 0 à 1 et valent 0 par défaut.
+
+`Material.relief` perturbe les normales avec un motif fixe en coordonnées
+monde. `Material.shadow_gaps` ouvre des trouées dans les ombres projetées
+du feuillage en gardant la silhouette opaque. Les ombres des lumières
+ponctuelles restent pleines. `Material.wind_response` module les normales
+selon `Skybox.wind_phase` en radians. Les sommets et les ombres restent fixes.
+Ces trois réglages de matériau vont de 0 à 1 et valent 0 par défaut.
+
+Pour une scène extérieure au sol horizontal, `Skybox.ground_bounce` ajoute
+une approximation chaude du rebond diffus près de Y = 0. Son intensité vaut
+zéro par défaut et décroît de moitié tous les 1,82 mètres environ.
+
+## Composition HDR
+
+`Scene3D.Plugin(hdr:true)` rend toute la scène 3D dans une cible RGBA16F
+avant la conversion finale vers l’écran. Le rendu direct reste le choix par
+défaut et prend le relais si le format ou le nombre d’échantillons requis
+est indisponible. La cible a un fond noir en l’absence de ciel et sa profondeur
+reste interne à la scène. Dessinez les interfaces après cette passe.
+
+En HDR, `ToneMapping.bloom` règle l’intensité du halo sur trois résolutions.
+À zéro, le moteur saute les trois passes de filtrage. `ToneMapping.grading`
+va de 0 à 1 et refroidit les ombres en réchauffant les hautes lumières.
+Les deux effets sont désactivés par défaut. La vue isolée du SSAO les ignore.

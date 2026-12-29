@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Ajout de la composition HDR optionnelle avec halo et étalonnage, du relief de surface, des trouées dans les ombres du feuillage, du vent sur les normales et du rebond diffus près du sol.
+
 - La diffusion solaire optionnelle tient compte des obstacles entre le soleil et les points traversés par le regard.
 
 - Les matériaux acceptent des variations de couleur en coordonnées monde et une transmission diffuse pour le feuillage.

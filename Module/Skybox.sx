@@ -175,6 +175,8 @@ public struct Skybox {
     var cloud_cover:float = 0.0
     var cloud_offset:float = 0.0
     var haze_density:float = 0.0
+    var wind_phase:float = 0.0
+    var ground_bounce:float = 0.0
     var sun_scattering:float = 0.0
 
     module init() {

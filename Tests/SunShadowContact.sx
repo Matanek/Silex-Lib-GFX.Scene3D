@@ -212,6 +212,14 @@ func main() {
 }
 
 func create_beams(world:&ECS.World, meshes:&Scene3D.Meshes) {
+    build_roof(world, meshes, 0.0)
+}
+
+func create_perforated_roof(world:&ECS.World, meshes:&Scene3D.Meshes) {
+    build_roof(world, meshes, 1.0)
+}
+
+func build_roof(world:&ECS.World, meshes:&Scene3D.Meshes, gaps:float) {
     world.spawn(ECS.EntityRecipe()
         ..with(Scene3D.Transform(position:Math.Vec3(0.0, 0.0, 5.0)))
         ..with(Scene3D.Camera(vertical_fov:0.6)))
@@ -224,7 +232,8 @@ func create_beams(world:&ECS.World, meshes:&Scene3D.Meshes) {
     let roof = meshes.add(Scene3D.Geometry.Cube.make(Math.Vec3(6.0, 0.2, 10.0)))
     world.spawn(ECS.EntityRecipe()
         ..with(Scene3D.Transform(position:Math.Vec3(-3.0, 3.0, 2.5)))
-        ..with(Scene3D.Mesh(roof)))
+        ..with(Scene3D.Mesh(roof))
+        ..with(Scene3D.Material()..shadow_gaps = gaps))
     world.spawn(ECS.EntityRecipe()
         ..with(Scene3D.Transform())
         ..with(Scene3D.SunLight(direction:Math.Vec3(0.0, -1.0, 0.0), intensity:3.0)
@@ -252,5 +261,70 @@ test "roof blocks sunlight scattered between the camera and a dark wall" {
         ..sun_scattering = 0.05)
     application.add_system(Application.Schedule.startup, create_beams)
     application.add_after_system(Application.Schedule.render, inspect_beams)
+    assert(application.run() == 0)
+}
+
+func create_emitter(world:&ECS.World, meshes:&Scene3D.Meshes) {
+    world.spawn(ECS.EntityRecipe()
+        ..with(Scene3D.Transform(position:Math.Vec3(0.0, 0.0, 5.0)))
+        ..with(Scene3D.Camera(vertical_fov:Math.radians(90.0))))
+    let cube = meshes.add(Scene3D.Geometry.Cube.make())
+    world.spawn(ECS.EntityRecipe()
+        ..with(Scene3D.Transform())
+        ..with(Scene3D.Mesh(cube))
+        ..with(Scene3D.Material(emission:Color.white(), emission_intensity:6.0)))
+}
+
+func inspect_bloom(device:@GPU.Device, surface:@GPU.Surface,
+    renderer:@Renderer, tone:&Scene3D.ToneMapping, controller:&Application.Controller) {
+    let pixels = read_scene(device, surface, renderer)
+    let core = pixels[(64 * 128 + 64) * 4] as int
+    let halo = pixels[(64 * 128 + 74) * 4] as int
+    let background = pixels[(64 * 128 + 10) * 4] as int
+    print("HDR core=$(core), halo=$(halo), background=$(background)")
+    assert(core > 240 && background < 3)
+    if tone.bloom > 0.0 {
+        assert(halo > 15)
+        tone.bloom = 0.0
+    } else {
+        assert(halo < 3)
+        controller.stop()
+    }
+}
+
+test "HDR bloom spreads emission only while enabled" {
+    var application = Application()
+    application.add_plugin(WindowPlugin(WindowPlugin.Settings()
+        ..width = 128 ..height = 128 ..hidden = true))
+    application.add_plugin(Rendering.Plugin(Rendering.Plugin.Settings(
+        antialiasing:Rendering.Antialiasing.none, presentation:false)))
+    application.add_resource(Scene3D.ToneMapping.aces()..bloom = 0.22)
+    application.add_plugin(Scene3D.Plugin(hdr:true))
+    application.add_system(Application.Schedule.startup, create_emitter)
+    application.add_after_system(Application.Schedule.render, inspect_bloom)
+    assert(application.run() == 0)
+}
+
+func inspect_gaps(device:@GPU.Device, surface:@GPU.Surface,
+    renderer:@Renderer, controller:&Application.Controller) {
+    let pixels = read_scene(device, surface, renderer)
+    let shaded = pixels[(64 * 128 + 24) * 4] as int
+    let exposed = pixels[(64 * 128 + 104) * 4] as int
+    print("Sun scattering with gaps=$(shaded), open sky=$(exposed)")
+    assert(shaded > 90 && Math.abs(exposed - shaded) < 10)
+    controller.stop()
+}
+
+test "full canopy gaps admit sunlight through the projected shadow" {
+    var application = Application()
+    application.add_plugin(WindowPlugin(WindowPlugin.Settings()
+        ..width = 128 ..height = 128 ..hidden = true))
+    application.add_plugin(Rendering.Plugin(Rendering.Plugin.Settings(
+        antialiasing:Rendering.Antialiasing.none, presentation:false)))
+    application.add_plugin(Scene3D.Plugin())
+    application.add_resource(Scene3D.Skybox.procedural(Scene3D.ProceduralSky.afternoon())
+        ..sun_scattering = 0.05)
+    application.add_system(Application.Schedule.startup, create_perforated_roof)
+    application.add_after_system(Application.Schedule.render, inspect_gaps)
     assert(application.run() == 0)
 }

@@ -82,6 +82,9 @@ public struct Material {
     var emission:Color
     var emission_intensity:float
     var mottling:float
+    var relief:float = 0.0
+    var shadow_gaps:float = 0.0
+    var wind_response:float = 0.0
     var translucency:float
 
     init(
