@@ -55,7 +55,7 @@ cbuffer LightingUniforms : register(b1, space3) {
     float4 environmentHorizonGlowColor;
     float4 environmentHorizonGlow;
     float4 sunVolume;
-    float4 sunGroundAlbedo;
+    float4 sunGroundAlbedo; // RGB reflectance, W world-space ray step limit
 };
 
 cbuffer ShadowUniforms : register(b3, space3) {
@@ -869,7 +869,7 @@ float3 sun_scattering(int slot, float3 position, float3 viewDirection, float2 pi
     if (sunVolume.x > 0.0) {
         // Stratify the visible segment in world units. A fixed interleaved
         // gradient breaks up bands from repeated skylight bars without flicker.
-        steps = (int)clamp(ceil(rayLength / sunVolume.x), 1.0, 64.0);
+        steps = (int)clamp(ceil(rayLength / sunVolume.x), 1.0, sunGroundAlbedo.w);
         offset = frac(52.9829189 * frac(dot(floor(pixel), float2(0.06711056, 0.00583715))));
         transmission = exp(-depth / float(steps));
         weight = 1.0 - transmission;

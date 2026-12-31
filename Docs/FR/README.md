@@ -467,8 +467,12 @@ let sky = Scene3D.Skybox.procedural(Scene3D.ProceduralSky.afternoon())
 
 Un pas positif active une intégration de la diffusion simple avec atténuation
 exponentielle sur le trajet vers la caméra. Le moteur répartit de 1 à 64
-échantillons par pixel et par soleil sur la distance visible. Au-delà de
-64 pas, il espace les échantillons pour couvrir toute la distance.
+échantillons par pixel et par soleil sur la distance visible. Le plafond
+`sun_ray_max_steps` vaut 64 par défaut et reste compris entre 1 et 64.
+Avec un plafond de 24 et un pas de 0,4 m, les rayons de plus de 9,6 m
+espacent davantage les échantillons pour couvrir toute la distance.
+Le coût baisse sur les longs trajets, au risque de rendre le grain plus
+visible près des ouvertures étroites. Ce plafond exige un pas positif.
 La phase de Henyey-Greenstein remplace alors la phase simplifiée. Elle est
 isotrope à zéro. Une valeur positive de `sun_anisotropy` renforce les rayons
 quand on regarde vers le soleil (défaut 0,55, limites −0,9 et 0,9).

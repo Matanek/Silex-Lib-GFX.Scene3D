@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Réglage du nombre maximal d’échantillons par rayon solaire avec `Skybox.sun_ray_max_steps` en mode à pas spatial. La valeur par défaut reste 64.
+
 - Rebond diffus sur un sol horizontal en fonction des ombres du soleil et de l’occlusion ambiante.
 
 - Ajout d’un pas en unités de monde et d’une diffusion anisotrope pour les rayons solaires à travers les ouvertures.

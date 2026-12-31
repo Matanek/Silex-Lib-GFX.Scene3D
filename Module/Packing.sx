@@ -275,7 +275,9 @@ func refresh_lighting(bytes:&str, frame:@LightingFrame, skybox:Skybox) {
     write_skybox(address, 1312, skybox)
     write_vec4(address, 1488, Math.Vec4(skybox.sun_ray_step, skybox.sun_anisotropy,
         skybox.sun_ground_height, skybox.sun_ground_radius))
-    write_color(address, 1504, skybox.sun_ground_albedo)
+    // The ground reflectance only needs RGB. Pack the per-view budget in W.
+    write_color_vec4(address, 1504, skybox.sun_ground_albedo,
+        Math.clamp(skybox.sun_ray_max_steps as float,1.0,64.0))
 }
 
 func shadows(lighting:@LightingFrame, frame:@ShadowFrame) str {

@@ -532,6 +532,10 @@ let sky = Scene3D.Skybox.procedural(Scene3D.ProceduralSky.afternoon())
 A positive step enables single scattering with exponential attenuation
 toward the camera. The renderer takes 1 to 64 samples per pixel per sun,
 increasing the spacing on longer rays to cover the entire visible segment.
+The `sun_ray_max_steps` cap defaults to 64 and is clamped to 1–64.
+With a cap of 24 and a 0.4 m step, rays longer than 9.6 m use wider spacing.
+This reduces work on long rays and can increase noise near narrow openings.
+The cap applies only to positive steps.
 The Henyey-Greenstein phase replaces the simplified phase. Zero anisotropy
 gives isotropic scattering. Positive `sun_anisotropy` emphasizes beams when
 looking toward the sun (default 0.55, clamped to −0.9 through 0.9).
