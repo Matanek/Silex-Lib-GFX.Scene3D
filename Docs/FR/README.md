@@ -528,6 +528,17 @@ ambiante atténue ce rebond diffus sur les surfaces non métalliques.
 Les objets qui masquent le soleil sur le sol participent au calcul.
 Le trajet du sol vers la surface ne fait pas l’objet d’un test de visibilité.
 
+## Prépasse de profondeur
+
+`Scene3D.Plugin(depth_prepass:true)` remplit la profondeur avec les lots
+opaques visibles avant de calculer les matériaux. Les deux étapes partagent
+la même passe GPU, la même résolution et les mêmes échantillons MSAA. Les
+surfaces masquées et transparentes conservent leur traitement habituel.
+
+Cette option est désactivée par défaut. Mesurez son effet sur la caméra et
+le matériel visés. Elle peut économiser des calculs d’éclairage lorsque les
+surfaces se recouvrent, mais soumet une seconde fois les triangles opaques.
+
 ## Composition HDR
 
 `Scene3D.Plugin(hdr:true)` rend toute la scène 3D dans une cible RGBA16F

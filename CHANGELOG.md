@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Added an optional opaque Forward depth prepass with `Scene3D.Plugin(depth_prepass:true)`.
+
 - Optional half-resolution volumetric sunlight with depth-guided reconstruction via `Skybox.sun_ray_half_resolution`.
 
 - Set a per-ray sample budget with `Skybox.sun_ray_max_steps` for world-space sun scattering. The default remains 64.

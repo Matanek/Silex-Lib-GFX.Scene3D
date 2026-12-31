@@ -587,6 +587,16 @@ disables the effect. Ambient occlusion attenuates this diffuse bounce on
 nonmetallic surfaces. Objects can block sunlight reaching the ground.
 Visibility from the ground to the receiver is not tested.
 
+## Depth prepass
+
+`Scene3D.Plugin(depth_prepass:true)` primes depth with visible opaque batches
+before shading materials. Both stages share the GPU render pass, resolution
+and MSAA samples. Masked and transparent surfaces keep their usual paths.
+
+This option defaults to false. Measure its effect on your target camera and
+hardware. Overlapping surfaces may save lighting work at the cost of submitting
+opaque triangles twice.
+
 ## HDR composition
 
 `Scene3D.Plugin(hdr:true)` renders the 3D scene into an RGBA16F target before

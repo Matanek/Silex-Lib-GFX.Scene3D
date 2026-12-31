@@ -1194,6 +1194,11 @@ float4 shade_surface(VertexOutput input, bool frontFace, bool allowClip, bool ss
     );
 }
 
+// Shared vertex entry keeps depth identical to the forward colour pass.
+float4 depth_main() : SV_Target0 {
+    return 0.0;
+}
+
 // Opaque geometry never discards. Let the GPU reject hidden fragments before
 // running the material, lighting and shadow calculations.
 float4 opaque_main(VertexOutput input, bool frontFace : SV_IsFrontFace) : SV_Target0 {

@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Ajout de la prépasse de profondeur optionnelle `Scene3D.Plugin(depth_prepass:true)` pour le rendu Forward opaque.
+
 - Calcul optionnel des rayons solaires à demi-résolution avec reconstruction guidée par la profondeur via `Skybox.sun_ray_half_resolution`.
 
 - Réglage du nombre maximal d’échantillons par rayon solaire avec `Skybox.sun_ray_max_steps` en mode à pas spatial. La valeur par défaut reste 64.

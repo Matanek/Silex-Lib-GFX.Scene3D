@@ -193,6 +193,9 @@ package class Renderer {
     private var skybox_background_uniform:str
     private let requested_samples:GPU.Samples?
     private let hdr_max_height:int
+    private let depth_prepass:bool
+    private var depth_single:GPU.GraphicsPipeline? = null
+    private var depth_double:GPU.GraphicsPipeline? = null
     private let hdr_requested:bool
     private var hdr_samples:GPU.Samples = GPU.Samples.one
     private var compose:GPU.GraphicsPipeline? = null
@@ -231,7 +234,9 @@ package class Renderer {
     private var sprite_instance_capacity:int
     private var sprite_instance_packed:str
 
-    init(cache_shadows:bool = false, hdr:bool = false, hdr_samples:GPU.Samples? = null, hdr_max_height:int = 0) {
+    init(cache_shadows:bool = false, hdr:bool = false, hdr_samples:GPU.Samples? = null, hdr_max_height:int = 0,
+        depth_prepass:bool = false) {
+        self.depth_prepass = depth_prepass
         self.requested_samples = hdr_samples
         self.hdr_max_height = hdr_max_height
         self.hdr_requested = hdr
@@ -302,6 +307,10 @@ package class Renderer {
         }
         self.scene_format = format
         self.scene_samples = samples
+        if self.depth_prepass {
+            self.depth_single = forward_pipeline(device, format, false, false, samples, depth_format, depth_only:true)
+            self.depth_double = forward_pipeline(device, format, true, false, samples, depth_format, depth_only:true)
+        }
         self.occluded_pipeline = forward_pipeline(device, format, false, false, samples, depth_format, occluded:true)
         self.occluded_double_sided = forward_pipeline(device, format, true, false, samples, depth_format, occluded:true)
         self.pipeline = forward_pipeline(device, format, false, false, samples, depth_format)
@@ -1043,7 +1052,29 @@ package class Renderer {
         commands.submit()
     }
 
+    // Prime the existing MSAA depth attachment without a store/load boundary.
+    // The colour draws retain less_or_equal for coplanar faces and alpha masks.
+    private func prime_depth(pass:@GPU.RenderPass) {
+        var camera = Packing.instance_draw(self.view_projection, Color.white())
+        pass.vertex_uniform(0, camera, 80)
+        var index = 0
+        while index < self.active_batches {
+            var batch = self.batches[index]
+            if batch.settings.alpha == GFX.Scene3D.Material.AlphaMode.opaque &&
+                self.bounds_visible(batch.center, batch.radius) {
+                var selected = self.depth_single
+                if batch.settings.double_sided { selected = self.depth_double }
+                if let pipeline = selected {
+                    pass.bind(pipeline)
+                    self.draw_geometry(pass, index)
+                }
+            }
+            index++
+        }
+    }
+
     private func draw_scene(pass:@GPU.RenderPass) {
+        if self.depth_prepass && self.active_batches > 0 { self.prime_depth(pass) }
         if self.active_batches > 0 {
             var lighting = self.lighting_uniform
             var shadows = self.shadow_uniform
@@ -2513,12 +2544,16 @@ local func forward_pipeline(
     premultiplied:bool = false,
     masked:bool = false,
     occluded:bool = false,
-    probe:bool = false
+    probe:bool = false,
+    depth_only:bool = false
 ) GPU.GraphicsPipeline {
     var cull = GPU.Cull.back
     if double_sided { cull = GPU.Cull.none }
     var targets:GPU.ColorTargetFormat[] = []
-    if transparent {
+    if depth_only {
+        targets.append(GPU.ColorTargetFormat(format:format,
+            blend:GPU.BlendState(write_red:false, write_green:false, write_blue:false, write_alpha:false)))
+    } elif transparent {
         var source_color = GPU.BlendFactor.source_alpha
         if premultiplied { source_color = GPU.BlendFactor.one }
         targets.append(GPU.ColorTargetFormat(
@@ -2542,7 +2577,10 @@ local func forward_pipeline(
     }
     if premultiplied { name = "GFX.Scene3D premultiplied Canvas panels" }
     var shader = GPU.ShaderProgram.hlsl(file:"../Shaders/Forward.hlsl")
-    if probe {
+    if depth_only {
+        shader = GPU.ShaderProgram.hlsl(file:"../Shaders/Forward.hlsl", fragment:"depth_main")
+        name = "GFX.Scene3D opaque depth prepass"
+    } elif probe {
         shader = GPU.ShaderProgram.hlsl(file:"../Shaders/Forward.hlsl", fragment:"probe_main")
         name = "GFX.Scene3D local reflections"
     } elif occluded {

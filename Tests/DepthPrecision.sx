@@ -38,10 +38,16 @@ func create_scene(world:&ECS.World, meshes:&Scene3D.Meshes) {
         ..with(Scene3D.Transform(position:Math.Vec3(0.0, 0.0, 40.0)))
         ..with(Scene3D.Camera(near_plane:0.05, far_plane:180.0)))
     let box = meshes.add(Scene3D.Geometry.Cube.make())
+    // A cutout in front must never prime depth, even when double sided.
+    world.spawn(ECS.EntityRecipe()
+        ..with(Scene3D.Transform(position:Math.Vec3(0.0, 0.0, 2.0), scale:Math.Vec3(6.0, 6.0, 1.0)))
+        ..with(Scene3D.Mesh(box))..with(Scene3D.Material(albedo:Color.transparent()))
+        ..with(Scene3D.MaterialSettings(alpha:Scene3D.AlphaMode.mask, double_sided:true)))
     // Draw the darker surface last. Depth alone must keep it behind the white one.
     world.spawn(ECS.EntityRecipe()
         ..with(Scene3D.Transform(scale:Math.Vec3(6.0, 6.0, 1.0)))
-        ..with(Scene3D.Mesh(box))..with(Scene3D.Material.unlit(Color.white())))
+        ..with(Scene3D.Mesh(box))..with(Scene3D.Material.unlit(Color.white()))
+        ..with(Scene3D.MaterialSettings(double_sided:true)))
     world.spawn(ECS.EntityRecipe()
         ..with(Scene3D.Transform(position:Math.Vec3(0.0, 0.0, -0.08), scale:Math.Vec3(6.0, 6.0, 1.0)))
         ..with(Scene3D.Mesh(box))..with(Scene3D.Material.unlit(Color.black())))
@@ -73,12 +79,20 @@ func inspect(world:&ECS.World, device:@GPU.Device, surface:@GPU.Surface, rendere
 }
 
 test "distant overlapping surfaces retain their depth order during camera motion" {
+    check_depth(false)
+}
+
+test "opaque prepass keeps moving surfaces visible through alpha cutouts" {
+    check_depth(true)
+}
+
+func check_depth(prepass:bool) {
     var application = Application()
     application.add_plugin(WindowPlugin(WindowPlugin.Settings()
         ..width = 128 ..height = 128 ..hidden = true))
     application.add_plugin(Rendering.Plugin(Rendering.Plugin.Settings(
         antialiasing:Rendering.Antialiasing.none, presentation:false, depth_format:GPU.TextureFormat.depth32_float)))
-    application.add_plugin(Scene3D.Plugin())
+    application.add_plugin(Scene3D.Plugin(depth_prepass:prepass))
     application.add_resource(Probe())
     application.add_system(Application.Schedule.startup, create_scene)
     application.add_after_system(Application.Schedule.render, inspect)
