@@ -86,6 +86,9 @@ public struct Material {
     var emission:Color
     var emission_intensity:float
     var mottling:float
+    var roughness_variation:float = 0.0
+    var clearcoat:float = 0.0
+    var clearcoat_roughness:float = 0.18
     var relief:float = 0.0
     var shadow_gaps:float = 0.0
     var wind_response:float = 0.0

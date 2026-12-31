@@ -193,3 +193,60 @@ test "screen reflections pick up a newly lit panel missing from the cached cube"
     application.add_after_system(Application.Schedule.render,inspect_screen_room)
     assert(application.run() == 0)
 }
+
+class FinishProbe {
+    var frame:int = 0
+    var peak:int = 0
+    var uniform:uint8[] = []
+}
+
+func inspect_finish(world:&ECS.World, device:@GPU.Device, surface:@GPU.Surface,
+    renderer:@Renderer, state:&FinishProbe, controller:&Application.Controller) {
+    let pixels = read_scene(device,surface,renderer)
+    let peak = pixels[(53*128+75)*4] as int
+    print("Surface finish frame $(state.frame) reflected panel=$(peak)")
+    if state.frame == 1 { state.peak = peak }
+    if state.frame == 2 { assert(peak > state.peak+8) }
+    if state.frame == 3 { assert(peak < state.peak+8) }
+    if state.frame == 4 { state.uniform = pixels }
+    if state.frame == 5 {
+        var changed = 0
+        var i = 0
+        while i < pixels.count() {
+            if pixels[i] != state.uniform[i] { changed++ }
+            i += 4
+        }
+        assert(changed > 32)
+        controller.stop()
+        return
+    }
+    set_finish(world,state.frame)
+    state.frame++
+}
+
+func set_finish(world:&ECS.World, frame:int) {
+    for entity in world.entities() {
+        if world.has<Scene3D.MaterialSettings>(entity) {
+            world.update<Scene3D.Material>(entity, func(m:&Scene3D.Material) {
+                if frame == 0 { m.albedo = Color.black(); m.roughness = 0.8 }
+                if frame == 1 { m.clearcoat = 1.0; m.clearcoat_roughness = 0.10 }
+                if frame == 2 { m.clearcoat_roughness = 0.9 }
+                if frame == 3 { m.clearcoat = 0.0; m.albedo = Color.white(); m.roughness = 0.38 }
+                if frame == 4 { m.roughness_variation = 1.0 }
+            })
+        }
+    }
+}
+
+test "clearcoat restores a focused reflection and surface grain varies its base blur" {
+    var application = Application()
+    application.add_plugin(WindowPlugin(WindowPlugin.Settings()..width = 128 ..height = 128 ..hidden = true))
+    application.add_plugin(Rendering.Plugin(Rendering.Plugin.Settings(
+        antialiasing:Rendering.Antialiasing.none,presentation:false)))
+    application.add_plugin(Scene3D.Plugin())
+    application.add_resource(Fixture()..ggx = true)
+    application.add_resource(FinishProbe())
+    application.add_system(Application.Schedule.startup,setup)
+    application.add_after_system(Application.Schedule.render,inspect_finish)
+    assert(application.run() == 0)
+}

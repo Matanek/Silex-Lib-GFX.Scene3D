@@ -338,6 +338,9 @@ func same_material(left:Material, right:Material) bool {
     return left.albedo == right.albedo &&
         left.metallic == right.metallic &&
         left.roughness == right.roughness &&
+        left.roughness_variation == right.roughness_variation &&
+        left.clearcoat == right.clearcoat &&
+        left.clearcoat_roughness == right.clearcoat_roughness &&
         left.occlusion == right.occlusion &&
         left.emission == right.emission &&
         left.emission_intensity == right.emission_intensity &&

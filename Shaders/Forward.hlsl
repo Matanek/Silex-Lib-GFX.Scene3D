@@ -29,6 +29,7 @@ cbuffer MaterialUniforms : register(b0, space3) {
     float4 probeOriginIntensity;
     float4 probeMinMip;
     float4 probeMaxAO;
+    float4 finish; // roughness variation, coat coverage, coat roughness, reserved
 };
 
 struct LightData {
@@ -307,22 +308,24 @@ float3 screen_reflection(float3 position, float3 ray, float roughness, float3 fa
 
 // Intersect the reflected ray with the room, then look back from the
 // capture point to the hit. Cube layer +Z faces world -Z (right-handed view).
-float3 local_specular(float3 position, float3 ray, float roughness, float3 fallback) {
-    if (any(position < probeMinMip.xyz) || any(position > probeMaxAO.xyz)) return fallback;
+float3 probe_direction(float3 position, float3 ray) {
     float3 wall = lerp(probeMinMip.xyz, probeMaxAO.xyz, step(0.0, ray));
     float3 travel = abs(wall - position) / max(abs(ray), 1e-6);
     travel = lerp(1e20, travel, step(1e-6, abs(ray)));
     float distance = min(travel.x, min(travel.y, travel.z));
     float3 lookup = position + distance * ray - probeOriginIntensity.xyz;
     lookup.z = -lookup.z;
+    return lookup;
+}
+
+float3 probe_radiance(float3 lookup, float roughness) {
     // A rough surface subtends a wider cone. Sample the filtered radiance
     // pyramid at a resolution-independent angular footprint.
     float threshold = exp2(0.5 * min(-1.0,probeMinMip.w));
     float lod = probeMinMip.w < 0 ?
         -probeMinMip.w * sqrt(saturate((roughness-threshold)/(1.0-threshold))) :
         max(0.0, probeMinMip.w + log2(max(roughness * roughness * 0.22, 1e-6)));
-    float3 room = reflectionMap.SampleLevel(reflectionSampler, lookup, lod).rgb;
-    return screen_reflection(position,ray,roughness,room) * probeOriginIntensity.w;
+    return reflectionMap.SampleLevel(reflectionSampler, lookup, lod).rgb;
 }
 
 // Linear filtering combines four neighbours within a slice. Invalid probes
@@ -357,9 +360,11 @@ float3 evaluate_environment(
     float3 viewDirection,
     float3 albedo,
     float metallic,
-    float roughness
+    float roughness,
+    float coatRoughness
 ) {
-    if (!localProbe && environmentSunShape.z < 0.5) return 0.0;
+    const bool insideProbe = localProbe && all(position >= probeMinMip.xyz) && all(position <= probeMaxAO.xyz);
+    if (!insideProbe && environmentSunShape.z < 0.5) return 0.0;
     const float normalView = saturate(dot(normal, viewDirection));
     const float3 reflectance = lerp(0.04, albedo, metallic);
     const float3 fresnel = fresnel_schlick_roughness(
@@ -379,9 +384,26 @@ float3 evaluate_environment(
     const float3 diffuse = irradiance * albedo *
         diffuseWeight * environmentNightZenith.a;
     const float3 reflection = reflect(-viewDirection, normal);
-    float3 radiance = environmentSunShape.z < 0.5 ? 0.0 : environment_radiance(reflection, roughness) * environmentSunColor.a;
-    if (localProbe) radiance = local_specular(position, reflection, roughness, radiance);
-    return (environmentSunShape.z < 0.5 ? 0.0 : diffuse) + radiance * fresnel;
+    // Both layers reflect along the same ray. Project once and trace SSR only for the base.
+    float3 radiance;
+    float3 coat = 0.0;
+    [branch] if (insideProbe) {
+        float3 lookup = probe_direction(position, reflection);
+        float3 room = probe_radiance(lookup, roughness);
+        radiance = screen_reflection(position, reflection, roughness, room) * probeOriginIntensity.w;
+        [branch] if (finish.y > 0.0)
+            coat = probe_radiance(lookup, coatRoughness) * probeOriginIntensity.w;
+    } else {
+        radiance = environment_radiance(reflection, roughness) * environmentSunColor.a;
+        [branch] if (finish.y > 0.0)
+            coat = environment_radiance(reflection, coatRoughness) * environmentSunColor.a;
+    }
+    float3 base = (environmentSunShape.z < 0.5 ? 0.0 : diffuse) + radiance * fresnel;
+    if (finish.y > 0.0) {
+        float weight = saturate(finish.y) * fresnel_schlick_roughness(normalView, 0.04, coatRoughness).x;
+        base = lerp(base, coat, weight);
+    }
+    return base;
 }
 
 void projector_basis(float3 forward, out float3 right, out float3 up) {
@@ -825,7 +847,8 @@ float3 evaluate_light(
     float3 viewDirection,
     float3 albedo,
     float metallic,
-    float roughness
+    float roughness,
+    float coatRoughness
 ) {
     float3 lightDirection;
     float attenuation = 1.0;
@@ -876,8 +899,16 @@ float3 evaluate_light(
     const float3 specular = distribution * geometry * fresnel /
         max(4.0 * saturate(dot(normal, viewDirection)) * normalLight, 0.0001);
     const float3 diffuse = (1.0 - fresnel) * (1.0 - metallic) * albedo / pbrPi;
-    return (diffuse * diffuseLight + specular * normalLight) * light.colorType.rgb *
-        light.directionIntensity.w * attenuation * visibility;
+    float3 response = diffuse * diffuseLight + specular * normalLight;
+    [branch] if (finish.y > 0.0 && normalLight > 0.0) {
+        float r = coatRoughness;
+        float nv = saturate(dot(normal, viewDirection));
+        float weight = saturate(finish.y) * fresnel_schlick(saturate(dot(halfDirection, viewDirection)), 0.04).x;
+        float coat = distribution_ggx(normal, halfDirection, r) *
+            geometry_schlick(nv, r) * geometry_schlick(normalLight, r) / max(4.0 * nv, 0.0001);
+        response = lerp(response, coat.xxx, weight);
+    }
+    return response * light.colorType.rgb * light.directionIntensity.w * attenuation * visibility;
 }
 
 // Approximate one diffuse bounce from a horizontal plane. Interpolate
@@ -1135,7 +1166,7 @@ float4 shade_surface(VertexOutput input, bool frontFace, bool allowClip, bool ss
         metallicRoughnessUv
     );
     const float metallic = saturate(materialSurface.x * sampledMetallicRoughness.b);
-    const float roughness = clamp(
+    float roughness = clamp(
         materialSurface.y * sampledMetallicRoughness.g,
         0.04,
         1.0
@@ -1154,13 +1185,14 @@ float4 shade_surface(VertexOutput input, bool frontFace, bool allowClip, bool ss
         1.0 + materialSurface.z * (sampledOcclusion - 1.0)
     );
     float3 albedo = surfaceColor.rgb;
-    if (textureRotationsB.z > 0.0) {
+    if (textureRotationsB.z > 0.0 || finish.x > 0.0) {
         float3 p = input.worldPosition;
         float footprint = length(fwidth(p));
         float variation = grain(p * 0.65) * (1.0 - smoothstep(0.6, 1.5, footprint))
             + 0.65 * grain(p * 5.3) * (1.0 - smoothstep(0.08, 0.2, footprint))
             + 0.4 * grain(p * 33.0) * (1.0 - smoothstep(0.012, 0.03, footprint));
         albedo *= max(0.0, 1.0 + saturate(textureRotationsB.z) * variation);
+        roughness = clamp(roughness * (1.0 + saturate(finish.x) * variation), 0.04, 1.0);
     }
     // A height gradient changes the light response without dirtying the albedo.
     if (cameraPosition.w > 0.0) {
@@ -1189,6 +1221,17 @@ float4 shade_surface(VertexOutput input, bool frontFace, bool allowClip, bool ss
             alpha
         );
     }
+    // Estimate the normal spread over this pixel before the per-light branches.
+    // Broaden the GGX lobes where normal detail would otherwise sparkle.
+    float coatRoughness = clamp(finish.z, 0.08, 1.0);
+    if (finish.x > 0.0 || finish.y > 0.0) {
+        float3 nx = ddx(normal), ny = ddy(normal);
+        float variance = min(0.012, 0.15 * (dot(nx, nx) + dot(ny, ny)));
+        float2 slopes = float2(roughness * roughness, coatRoughness * coatRoughness);
+        float2 filtered = sqrt(sqrt(saturate(slopes * slopes + variance)));
+        roughness = filtered.x;
+        coatRoughness = filtered.y;
+    }
     if (ssao) occlusion *= ambient_visibility(input);
     const float3 reflectance = lerp(0.04, albedo, metallic);
     const float3 ambientMaterial = albedo * (1.0 - metallic) +
@@ -1202,7 +1245,7 @@ float4 shade_surface(VertexOutput input, bool frontFace, bool allowClip, bool ss
         viewDirection,
         albedo,
         metallic,
-        roughness
+        roughness, coatRoughness
     ) * occlusion;
     // Approximate diffuse ground reflection around a level outdoor floor.
     if (lightingSettings.w > 0.0) {
@@ -1245,7 +1288,7 @@ float4 shade_surface(VertexOutput input, bool frontFace, bool allowClip, bool ss
             viewDirection,
             albedo,
             metallic,
-            roughness
+            roughness, coatRoughness
         );
     }
     const float2 emissionUv = transformed_uv(

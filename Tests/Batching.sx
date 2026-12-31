@@ -306,14 +306,16 @@ func create_material_scene(world:&ECS.World, meshes:&Scene3D.Meshes) {
     let materials:Scene3D.Material[] = [Scene3D.Material(), Scene3D.Material(mottling:0.2),
         Scene3D.Material(translucency:0.2), Scene3D.Material(translucency:0.2),
         Scene3D.Material()..shadow_gaps = 0.3, Scene3D.Material()..wind_response = 0.5,
-        Scene3D.Material()..relief = 0.7]
+        Scene3D.Material()..relief = 0.7, Scene3D.Material()..roughness_variation = 0.7,
+        Scene3D.Material()..clearcoat = 0.5,
+        Scene3D.Material()..clearcoat = 0.5 ..clearcoat_roughness = 0.3]
     var x = -3.6
     for material in materials {
         world.spawn(ECS.EntityRecipe()
             ..with(Scene3D.Transform(position:Math.Vec3(x, 0.0, 0.0)))
             ..with(Scene3D.Mesh(cube))
             ..with(material))
-        x += 1.2
+        x += 0.8
     }
 }
 
@@ -328,6 +330,6 @@ test "batch only matching surface and canopy settings" {
     ))
     assert(application.run() == 0)
     let probe = resources.get<Probe>()
-    assert(probe.color_instances == 7)
-    assert(probe.color_draw_calls == 6)
+    assert(probe.color_instances == 10)
+    assert(probe.color_draw_calls == 9)
 }

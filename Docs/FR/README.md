@@ -527,6 +527,18 @@ permet aux surfaces fines de recevoir la lumière diffuse par l’arrière,
 avec le même test d’ombre. L’opacité et les reflets restent inchangés.
 Ces deux réglages vont de 0 à 1 et valent 0 par défaut.
 
+Sur un matériau fixe, `Material.roughness_variation` module la rugosité
+après lecture de la texture ORM. Le motif utilise les trois échelles de
+`mottling` et fonctionne même si la variation de couleur est désactivée.
+
+`Material.clearcoat` ajoute un vernis diélectrique qui partage la normale
+de la surface. La lumière directe utilise un second lobe GGX. Le vernis
+réfléchit le ciel ou la sonde locale, sans deuxième tracé en espace écran.
+Sa rugosité `clearcoat_roughness` vaut 0,18 par défaut et reste comprise
+entre 0,08 et 1. Les intensités de variation et de vernis vont de 0 à 1
+et valent 0 par défaut. Activer l’une ou l’autre élargit aussi les reflets
+lorsque les normales varient fortement à l’échelle du pixel.
+
 `Material.relief` perturbe les normales avec un motif fixe en coordonnées
 monde. `Material.shadow_gaps` ouvre des trouées dans les ombres projetées
 du feuillage en gardant la silhouette opaque. Les ombres des lumières

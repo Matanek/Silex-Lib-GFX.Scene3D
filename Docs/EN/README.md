@@ -583,6 +583,17 @@ the pattern. `Material.translucency` lets thin surfaces receive diffuse light
 from behind, subject to the same shadow test. It leaves opacity and specular
 lighting unchanged. Both controls range from 0 to 1 and default to 0.
 
+For static surfaces, `Material.roughness_variation` modulates roughness
+after sampling the ORM texture. It shares the three world-space scales of
+`mottling` and works even when base colour variation is off.
+
+`Material.clearcoat` adds a dielectric coating that shares the surface
+normal. Direct lighting uses a second GGX lobe. The coat reflects the sky
+or local probe without a second screen-space trace. Its `clearcoat_roughness`
+defaults to 0.18 and is clamped to 0.08–1. Both variation and coat strengths
+range from 0 to 1 and default to 0. Enabling either also broadens highlights
+where normals vary sharply across a pixel.
+
 `Material.relief` perturbs normals using a fixed world-space pattern.
 `Material.shadow_gaps` opens gaps in projected foliage shadows while keeping
 the silhouette opaque. Point light shadows remain solid.

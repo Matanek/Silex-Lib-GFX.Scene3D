@@ -173,8 +173,9 @@ func material(
     ssao:bool = false,
     ray_slot:int = -1
 ) str {
-    var bytes = storage(224)
+    var bytes = storage(240)
     let address = C.address_bits(C.mutable_string_pointer(bytes))
+    write_vec4(address, 224, Math.Vec4(value.roughness_variation,value.clearcoat,value.clearcoat_roughness,0.0))
     write_vec4(address, 0, Math.Vec4(
         value.metallic,
         value.roughness,

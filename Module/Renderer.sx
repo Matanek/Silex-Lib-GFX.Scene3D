@@ -795,7 +795,7 @@ package class Renderer {
                         var material = Packing.material(source.material,source.textures,source.settings.alpha,
                             source.settings.alpha_cutoff,source.settings.double_sided,source.settings.unlit,false,probe.position)
                         pass.vertex_uniform(0,vertex,80)
-                        pass.fragment_uniform(0,material,224)
+                        pass.fragment_uniform(0,material,240)
                         self.draw_geometry(pass,i,true)
                     }
                 }
@@ -1295,7 +1295,7 @@ package class Renderer {
                 self.camera_position,source.reflection_probe,mip,self.uses_screen_map(),self.ray_slot
             )
             pass.vertex_uniform(0, vertex_uniform, 80)
-            pass.fragment_uniform(0, material_uniform, 224)
+            pass.fragment_uniform(0, material_uniform, 240)
             self.draw_geometry(pass, batch_index)
         }
     }
