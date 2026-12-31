@@ -121,6 +121,32 @@ writes. Texture transforms carry offset, scale, and rotation. The default
 sampler repeats, filters linearly, generates mipmaps, and uses anisotropic
 filtering.
 
+## Local reflection probes
+
+Share one probe across the lit opaque materials in a room. Place its
+capture point in open space strictly inside the world-space bounds of the
+room. Face resolution must be a power of two from 16 to 1024 (default 256).
+
+```silex
+var room = Scene3D.ReflectionProbe(
+    position:Math.Vec3(0.0,7.0,0.0),
+    minimum:Math.Vec3(-30.0,-0.5,-40.0),
+    maximum:Math.Vec3(30.0,14.0,40.0),
+    resolution:512)
+var settings = Scene3D.MaterialSettings(reflection_probe:room)
+```
+
+The renderer captures six HDR views on first use. These include opaque and
+masked meshes, available shadows and the visible sky. Translucent surfaces,
+Canvas panels and recursive reflections are excluded. Call `room.invalidate()`
+after changing the scenery or lighting. Moving the camera or adjusting
+`room.intensity` (default 1) requires no new capture.
+
+Box projection corrects room parallax. Interior objects remain approximate.
+Roughness selects the mip level. Outside the box or on devices without HDR
+cube render targets, materials keep their usual environment. A 512-pixel
+probe occupies about 16 MiB per renderer including mipmaps.
+
 ## Sprites and billboards
 
 `Sprite` renders an image on a 3D quad without a mesh or PBR material.

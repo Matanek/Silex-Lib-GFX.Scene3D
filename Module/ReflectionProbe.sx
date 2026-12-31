@@ -1,0 +1,73 @@
+use STD.Math
+
+// Like instance buffers, the renderer keys retained GPU data by identity and revision.
+static class ProbeIdentities {
+    private var next:int
+
+    func make() int {
+        ProbeIdentities.next++
+        return ProbeIdentities.next
+    }
+}
+
+// Share the same instance across receivers to capture a room once per renderer.
+public class ReflectionProbe {
+    let position:Math.Vec3
+    let minimum:Math.Vec3
+    let maximum:Math.Vec3
+    let resolution:int
+    var intensity:float = 1.0
+    private let identity:int
+    private var version:int = 1
+
+    init(position:Math.Vec3, minimum:Math.Vec3, maximum:Math.Vec3, resolution:int = 256) {
+        if !inside(position.x,minimum.x,maximum.x) || !inside(position.y,minimum.y,maximum.y) ||
+            !inside(position.z,minimum.z,maximum.z) {
+            panic("ReflectionProbe requires a capture point inside finite world bounds")
+        }
+        if resolution < 16 || resolution > 1024 || (resolution as uint & (resolution-1) as uint) != 0 as uint {
+            panic("ReflectionProbe resolution must be a power of two from 16 to 1024")
+        }
+        self.identity = ProbeIdentities.make()
+        self.position = position
+        self.minimum = minimum
+        self.maximum = maximum
+        self.resolution = resolution
+    }
+
+    func invalidate() { self.version++ }
+    package func snapshot() Capture {
+        return Capture(identity:self.identity,position:self.position,minimum:self.minimum,maximum:self.maximum,
+            resolution:self.resolution,intensity:self.intensity,revision:self.version)
+    }
+}
+
+package struct Capture {
+    let identity:int
+    let position:Math.Vec3
+    let minimum:Math.Vec3
+    let maximum:Math.Vec3
+    let resolution:int
+    let intensity:float
+    let revision:int
+
+    func matches(other:Capture) bool {
+        return self.identity == other.identity && self.revision == other.revision
+    }
+
+    package func projection(face:int) Math.Mat4 {
+        // Flip Z at lookup, keeping the same winding as the main camera.
+        let directions:Math.Vec3[] = [Math.Vec3.right(),Math.Vec3.left(),Math.Vec3.up(),
+            Math.Vec3.down(),Math.Vec3.front(),Math.Vec3.back()]
+        var up = Math.Vec3.up()
+        if face == 2 { up = Math.Vec3.back() }
+        if face == 3 { up = Math.Vec3.front() }
+        let view = Math.Mat4.look_at(self.position,self.position.add(directions[face]),up)
+        let far = self.maximum.subtract(self.minimum).length()*1.1
+        return Math.Mat4.perspective(Math.half_pi(),1.0,Math.min(0.03,far*0.001),far).multiply(view)
+    }
+}
+
+func inside(value:float, low:float, high:float) bool {
+    return Math.is_finite(low) && Math.is_finite(high) && low < value && value < high
+}

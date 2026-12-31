@@ -1,3 +1,4 @@
+use GFX.Scene3D.ReflectionProbe.Capture as ProbeView
 use GFX.Assets.Image
 use GFX.Color
 use GFX.ECS
@@ -105,7 +106,30 @@ struct SpriteAxes {
     let up:Math.Vec3
 }
 
+class ProbeCache {
+    let probe:ProbeView
+    var texture:GPU.Texture?
+    let mip:int
+    var used:bool = true
+
+    init(probe:ProbeView, texture:GPU.Texture, mip:int) {
+        self.probe = probe
+        self.texture = texture
+        self.mip = mip
+    }
+}
+
 package class Renderer {
+    private var probes:ProbeCache[] = []
+    private var probe_batches:int[] = []
+    private var capture_pipeline:GPU.GraphicsPipeline? = null
+    private var capture_double:GPU.GraphicsPipeline? = null
+    private var capture_sky:GPU.GraphicsPipeline? = null
+    private var reflect_pipeline:GPU.GraphicsPipeline? = null
+    private var reflect_double:GPU.GraphicsPipeline? = null
+    private var reflection_sampler:GPU.Sampler? = null
+    private var scene_format:GPU.TextureFormat = GPU.TextureFormat.rgba16_float
+    private var scene_samples:GPU.Samples = GPU.Samples.one
     private var occlusion:AmbientOcclusion = AmbientOcclusion()
     private var view_matrix:Math.Mat4 = Math.Mat4.identity()
     private var orthographic:float = 0.0
@@ -272,6 +296,8 @@ package class Renderer {
                 GPU.GraphicsPipelineSettings(rasterizer:GPU.RasterizerState(cull:GPU.Cull.none),
                     color_targets:targets, name:"GFX.Scene3D bloom"))
         }
+        self.scene_format = format
+        self.scene_samples = samples
         self.occluded_pipeline = forward_pipeline(device, format, false, false, samples, depth_format, occluded:true)
         self.occluded_double_sided = forward_pipeline(device, format, true, false, samples, depth_format, occluded:true)
         self.pipeline = forward_pipeline(device, format, false, false, samples, depth_format)
@@ -421,6 +447,7 @@ package class Renderer {
     ) {
         if !mesh.visible || !catalog.contains(mesh.asset) { return }
         var cache = self.cache_for(mesh.asset)
+        var reflection:ProbeView? = null
         var material = Material()
         if world.has<Material>(entity) { material = world.get<Material>(entity) }
         var textures = MaterialTextures()
@@ -431,6 +458,9 @@ package class Renderer {
         )
         if world.has<MaterialSettings>(entity) {
             let configured = world.get<MaterialSettings>(entity)
+            if configured.alpha == GFX.Scene3D.Material.AlphaMode.opaque && !configured.unlit {
+                if let probe = configured.reflection_probe { reflection = probe.snapshot() }
+            }
             textures = configured.textures
             settings = DrawSettings(
                 alpha:configured.alpha,
@@ -472,6 +502,7 @@ package class Renderer {
             settings:settings,
             distance:position.subtract(self.camera_position).length_squared(),
             textures:textures,
+            reflection_probe:reflection,
             panel_surface:null,
             position:position
         ))
@@ -569,6 +600,7 @@ package class Renderer {
     ) {
         sort_draws(self.draws)
         sort_sprite_draws(self.sprite_draws)
+        self.probe_batches.clear()
         self.rebuild_batches(device)
         self.refresh_batch_resources(device, catalog, images)
         self.refresh_sprite_resources(device, images)
@@ -603,12 +635,130 @@ package class Renderer {
         self.skybox_background_uniform = skybox_background_uniform
         self.prepare_gizmos(device)
         self.render_shadows(device, panels)
+        self.prepare_probes(device)
         if self.uses_occlusion() { self.render_occlusion(device) }
         if self.compose != null && self.camera_ready && self.viewport.x > 0.0 && self.viewport.y > 0.0 &&
             !(self.occlusion.visualize && self.uses_occlusion()) {
             self.render_hdr(device)
         }
         self.prune_instance_models()
+    }
+
+    // Probe capture is independent of the viewer frustum and never samples another probe.
+    private func prepare_probes(device:@GPU.Device) {
+        if self.probe_batches.count() == 0 {
+            self.probes.clear()
+            return
+        }
+        for entry in self.probes { entry.used = false }
+        for index in self.probe_batches {
+            var batch = self.batches[index]
+            if let probe = self.draws[batch.draw_index].reflection_probe {
+                batch.probe_index = self.prepare_probe(device,probe)
+            }
+        }
+        // Keep indices stable through draw. Vacant slots release their textures.
+        for entry in self.probes {
+            if !entry.used { entry.texture = null }
+        }
+    }
+
+    private func prepare_probe(device:@GPU.Device, probe:ProbeView) int {
+        let usage = GPU.TextureUsage(sampled:true,color_target:true)
+        if self.capture_pipeline == null {
+            let hdr = GPU.TextureFormat.rgba16_float
+            if !device.supports(hdr,usage,GPU.TextureType.cube) { return -1 }
+            let depth = self.frame_depth_format
+            self.capture_pipeline = forward_pipeline(device,hdr,false,false,GPU.Samples.one,depth,masked:true)
+            self.capture_double = forward_pipeline(device,hdr,true,false,GPU.Samples.one,depth,masked:true)
+            self.capture_sky = background_pipeline(device,hdr,GPU.Samples.one,depth,false)
+            self.reflect_pipeline = forward_pipeline(device,self.scene_format,false,false,self.scene_samples,depth,probe:true)
+            self.reflect_double = forward_pipeline(device,self.scene_format,true,false,self.scene_samples,depth,probe:true)
+            self.reflection_sampler = device.sampler(GPU.SamplerSettings(min_filter:GPU.Filter.linear,
+                mag_filter:GPU.Filter.linear,mipmap_filter:GPU.MipmapFilter.linear,
+                address_u:GPU.AddressMode.clamp_to_edge,address_v:GPU.AddressMode.clamp_to_edge,
+                address_w:GPU.AddressMode.clamp_to_edge,name:"GFX.Scene3D reflection sampler"))
+        }
+        var slot = -1
+        var i = 0
+        while i < self.probes.count() {
+            var entry = self.probes[i]
+            if entry.texture == null { slot = i }
+            elif entry.probe.matches(probe) {
+                entry.used = true
+                return i
+            }
+            i++
+        }
+        let size = probe.resolution
+        let levels = mip_levels(size,size)
+        var texture = device.texture(GPU.TextureSettings(format:GPU.TextureFormat.rgba16_float,
+            width:size,height:size,type:GPU.TextureType.cube,layers_or_depth:6,mip_levels:levels,
+            usage:usage,name:"GFX.Scene3D reflection cube"))
+        self.capture_probe(device,probe,texture)
+        var entry = ProbeCache(probe,texture,levels-1)
+        if slot >= 0 { self.probes[slot] = entry; return slot }
+        self.probes.append(entry)
+        return self.probes.count()-1
+    }
+
+    private func capture_probe(device:@GPU.Device, probe:ProbeView, texture:GPU.Texture) {
+        var depth = device.texture(GPU.TextureSettings(format:self.frame_depth_format,
+            width:probe.resolution,height:probe.resolution,usage:GPU.TextureUsage(depth_stencil_target:true),
+            name:"GFX.Scene3D reflection depth"))
+        var commands = device.commands()
+        var tone = Packing.tone_mapping(self.tone_mapping)
+        Packing.defer_tone_mapping(tone,0)
+        var face = 0
+        while face < 6 {
+            let matrix = probe.projection(face)
+            var colors:GPU.ColorTarget[] = [GPU.ColorTarget(texture:texture,layer:face)]
+            var pass = commands.render(colors,GPU.DepthTarget(texture:depth))
+            var lighting = self.lighting_uniform
+            var shadows = self.shadow_uniform
+            pass.fragment_uniform(1,lighting,1488)
+            pass.fragment_uniform(2,tone,32)
+            pass.fragment_uniform(3,shadows,3600)
+            if let atlas = self.shadow_texture {
+                if let sampler = self.shadow_sampler { pass.fragment_sampler(0,atlas,sampler) }
+            }
+            var i = 0
+            while i < self.active_batches {
+                var batch = self.batches[i]
+                if batch.settings.alpha != GFX.Scene3D.Material.AlphaMode.blend && !batch.settings.canvas_panel {
+                    var selected = self.capture_pipeline
+                    if batch.settings.double_sided { selected = self.capture_double }
+                    if let pipeline = selected {
+                        var source = self.draws[batch.draw_index]
+                        pass.bind(pipeline)
+                        self.bind_material_textures(pass,source.textures)
+                        var vertex = Packing.instance_draw(matrix,source.material.albedo)
+                        var material = Packing.material(source.material,source.textures,source.settings.alpha,
+                            source.settings.alpha_cutoff,source.settings.double_sided,source.settings.unlit,false,probe.position)
+                        pass.vertex_uniform(0,vertex,80)
+                        pass.fragment_uniform(0,material,224)
+                        self.draw_geometry(pass,i,true)
+                    }
+                }
+                i++
+            }
+            if self.skybox.enabled && self.skybox.visible {
+                if let sky = self.capture_sky {
+                    pass.bind(sky)
+                    if let lattice = self.cloud_lattice {
+                        if let sampler = self.material_sampler { pass.fragment_sampler(0,lattice,sampler) }
+                    }
+                    var background = Packing.skybox_background(matrix.inverted(),probe.position,self.skybox,self.tone_mapping)
+                    Packing.defer_tone_mapping(background,256)
+                    pass.fragment_uniform(0,background,288)
+                    pass.draw(3)
+                }
+            }
+            pass.finish()
+            face++
+        }
+        commands.generate_mipmaps(texture)
+        commands.submit()
     }
 
     func set_ambient_occlusion(value:AmbientOcclusion) {
@@ -858,7 +1008,23 @@ package class Renderer {
         var batch = self.batches[batch_index]
         if !self.bounds_visible(batch.center, batch.radius) { return }
         var source = self.draws[batch.draw_index]
-        if let pipeline = self.pipeline_for(batch.settings) {
+        var selected = self.pipeline_for(batch.settings)
+        var mip = 0
+        if batch.probe_index >= 0 {
+            var entry = self.probes[batch.probe_index]
+            if let texture = entry.texture {
+                if let sampler = self.reflection_sampler { pass.fragment_sampler(7,texture,sampler) }
+                if !self.uses_occlusion() {
+                    if let white = self.white_linear {
+                        if let linear = self.linear_clamp_sampler { pass.fragment_sampler(6,white,linear) }
+                    }
+                }
+                mip = entry.mip
+                selected = self.reflect_pipeline
+                if batch.settings.double_sided { selected = self.reflect_double }
+            }
+        }
+        if let pipeline = selected {
             pass.bind(pipeline)
             if source.settings.canvas_panel {
                 self.bind_panel_surface(pass, source.panel_surface)
@@ -878,15 +1044,15 @@ package class Renderer {
                 source.settings.double_sided,
                 source.settings.unlit,
                 source.settings.canvas_panel,
-                self.camera_position
+                self.camera_position,source.reflection_probe,mip,self.uses_occlusion()
             )
             pass.vertex_uniform(0, vertex_uniform, 80)
-            pass.fragment_uniform(0, material_uniform, 176)
+            pass.fragment_uniform(0, material_uniform, 224)
             self.draw_geometry(pass, batch_index)
         }
     }
 
-    private func draw_geometry(pass:@GPU.RenderPass, batch_index:int) {
+    private func draw_geometry(pass:@GPU.RenderPass, batch_index:int, capture:bool = false) {
         var batch = self.batches[batch_index]
         var cache = self.meshes[batch.cache]
         if let vertices = cache.vertices {
@@ -898,7 +1064,7 @@ package class Renderer {
                         var chunk_index = 0
                         while chunk_index < batch.active_chunks {
                             var chunk = batch.chunks[chunk_index]
-                            if self.bounds_visible(chunk.center, chunk.radius) {
+                            if capture || self.bounds_visible(chunk.center, chunk.radius) {
                                 if let chunk_instances = chunk.instances {
                                     pass.vertex_buffer(1, chunk_instances)
                                     pass.draw_indexed(
@@ -1146,6 +1312,7 @@ package class Renderer {
             self.batches.append(Batch(draw, draw_index))
             self.batch_allocations++
         }
+        if draw.reflection_probe != null { self.probe_batches.append(index) }
         self.active_batches++
         return index
     }
@@ -2270,7 +2437,8 @@ local func forward_pipeline(
     depth_format:GPU.TextureFormat,
     premultiplied:bool = false,
     masked:bool = false,
-    occluded:bool = false
+    occluded:bool = false,
+    probe:bool = false
 ) GPU.GraphicsPipeline {
     var cull = GPU.Cull.back
     if double_sided { cull = GPU.Cull.none }
@@ -2299,7 +2467,10 @@ local func forward_pipeline(
     }
     if premultiplied { name = "GFX.Scene3D premultiplied Canvas panels" }
     var shader = GPU.ShaderProgram.hlsl(file:"../Shaders/Forward.hlsl")
-    if occluded {
+    if probe {
+        shader = GPU.ShaderProgram.hlsl(file:"../Shaders/Forward.hlsl", fragment:"probe_main")
+        name = "GFX.Scene3D local reflections"
+    } elif occluded {
         shader = GPU.ShaderProgram.hlsl(file:"../Shaders/Forward.hlsl", fragment:"occluded_main")
         name = "GFX.Scene3D opaque with SSAO"
     } elif !masked && !transparent {

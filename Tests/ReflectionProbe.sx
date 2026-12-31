@@ -1,0 +1,124 @@
+use GFX.Application
+use GFX.Color
+use GFX.ECS
+use GFX.GPU
+use GFX.Rendering
+use GFX.Scene3D
+use GFX.Scene3D.Renderer.Renderer
+use GFX.Window.Plugin as WindowPlugin
+use STD.Math
+
+func read_scene(device:@GPU.Device, surface:@GPU.Surface, renderer:@Renderer) uint8[] {
+    var color = device.texture(GPU.TextureSettings(
+        format:surface.format(), width:128, height:128,
+        usage:GPU.TextureUsage(color_target:true)
+    ))
+    var depth = device.texture(GPU.TextureSettings(
+        format:GPU.TextureFormat.depth16, width:128, height:128,
+        usage:GPU.TextureUsage(depth_stencil_target:true)
+    ))
+    var download = device.download_buffer(128 * 128 * 4)
+    var commands = device.commands()
+    var colors:GPU.ColorTarget[] = [GPU.ColorTarget(texture:color, clear:Color.black())]
+    var pass = commands.render(colors, GPU.DepthTarget(texture:depth))
+    pass.viewport(0.0, 0.0, 128.0, 128.0)
+    pass.scissor(0, 0, 128, 128)
+    renderer.draw(pass)
+    pass.finish()
+    var transfer = commands.copy()
+    transfer.download(GPU.TextureRegion(texture:color, width:128, height:128), download, 128, 128)
+    transfer.finish()
+    var completed = commands.submit_and_track()
+    completed.wait()
+    return download.read()
+}
+
+class Fixture {
+    var frame:int = 0
+}
+
+func setup(world:&ECS.World, meshes:&Scene3D.Meshes) {
+    var probe:Scene3D.ReflectionProbe = Scene3D.ReflectionProbe(position:Math.Vec3(0.0,1.0,0.0),
+        minimum:Math.Vec3(-4.0,-0.5,-4.0),maximum:Math.Vec3(4.0,4.0,4.0),resolution:64)
+    world.spawn(ECS.EntityRecipe()
+        ..with(Scene3D.Transform(position:Math.Vec3(0.0,2.0,0.0),
+            rotation:Math.Quat.angle_axis(-Math.half_pi(),Math.Vec3.right())))
+        ..with(Scene3D.Camera(vertical_fov:Math.half_pi())))
+    world.spawn(ECS.EntityRecipe()..with(Scene3D.AmbientLight(intensity:0.0)))
+    let box = meshes.add(Scene3D.Geometry.Cube.make())
+    world.spawn(ECS.EntityRecipe()
+        ..with(Scene3D.Transform(position:Math.Vec3(0.0,-0.25,0.0),scale:Math.Vec3(8.0,0.5,8.0)))
+        ..with(Scene3D.Mesh(box))..with(Scene3D.Material(metallic:1.0,roughness:0.05))
+        ..with(Scene3D.MaterialSettings(reflection_probe:probe)))
+    // Behind the camera, so only the reflection can appear in the readback.
+    world.spawn(ECS.EntityRecipe()
+        ..with(Scene3D.Transform(position:Math.Vec3(1.0,4.1,-1.0),scale:Math.Vec3(0.9,0.2,0.9)))
+        ..with(Scene3D.Mesh(box))
+        ..with(Scene3D.Material(emission:Color.white(),emission_intensity:3.0)))
+}
+
+func inspect(world:&ECS.World, device:@GPU.Device, surface:@GPU.Surface, renderer:@Renderer,
+    fixture:&Fixture, controller:&Application.Controller) {
+    let pixels = read_scene(device,surface,renderer)
+    // The mirror image lies 6 m from the eye. Moving 75 cm shifts it by 8 px.
+    let first = pixels[(53*128+75)*4] as int
+    let second = pixels[(53*128+67)*4] as int
+    print("Probe frame $(fixture.frame) samples $(first) $(second)")
+    if fixture.frame == 0 {
+        assert(first > 190 && second < 100)
+        for entity in world.entities() {
+            if world.has<Scene3D.Camera>(entity) {
+                world.update<Scene3D.Transform>(entity, func(t:&Scene3D.Transform) { t.position.x = 0.75 })
+            }
+            if world.has<Scene3D.Material>(entity) {
+                world.update<Scene3D.Material>(entity, func(m:&Scene3D.Material) { m.emission_intensity = 0.0 })
+            }
+        }
+    } elif fixture.frame == 1 {
+        assert(first < 100 && second > 190)
+        for entity in world.entities() {
+            if world.has<Scene3D.MaterialSettings>(entity) {
+                world.update<Scene3D.MaterialSettings>(entity, func(settings:&Scene3D.MaterialSettings) {
+                    if let probe = settings.reflection_probe { probe.invalidate() }
+                })
+            }
+        }
+    } else {
+        assert(first < 100 && second < 100)
+        controller.stop()
+    }
+    fixture.frame++
+}
+
+test "a cached local reflection follows the camera and refreshes on invalidation" {
+    var application = Application()
+    application.add_plugin(WindowPlugin(WindowPlugin.Settings()..width = 128 ..height = 128 ..hidden = true))
+    application.add_plugin(Rendering.Plugin(Rendering.Plugin.Settings(
+        antialiasing:Rendering.Antialiasing.none,presentation:false)))
+    application.add_plugin(Scene3D.Plugin())
+    application.add_resource(Fixture())
+    application.add_system(Application.Schedule.startup,setup)
+    application.add_after_system(Application.Schedule.render,inspect)
+    assert(application.run() == 0)
+}
+
+test "the six cube views preserve projected axes and probe revisions" {
+    var probe = Scene3D.ReflectionProbe(position:Math.Vec3(1.0,2.0,3.0),
+        minimum:Math.Vec3(-5.0),maximum:Math.Vec3(5.0))
+    let source = probe.snapshot()
+    let directions:Math.Vec3[] = [Math.Vec3.right(),Math.Vec3.left(),Math.Vec3.up(),
+        Math.Vec3.down(),Math.Vec3.front(),Math.Vec3.back()]
+    let rights:Math.Vec3[] = [Math.Vec3.back(),Math.Vec3.front(),Math.Vec3.right(),
+        Math.Vec3.right(),Math.Vec3.right(),Math.Vec3.left()]
+    var i = 0
+    while i < 6 {
+        let target = source.position.add(directions[i]).add(rights[i].multiply(0.5))
+        let clip = source.projection(i).multiply(Math.Vec4(target,1.0))
+        assert(clip.w > 0.0 && Math.abs(clip.x/clip.w-0.5) < 0.0001 && Math.abs(clip.y) < 0.0001)
+        i++
+    }
+    probe.intensity = 0.5
+    assert(source.matches(probe.snapshot()))
+    probe.invalidate()
+    assert(!source.matches(probe.snapshot()))
+}

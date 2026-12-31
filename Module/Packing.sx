@@ -1,3 +1,4 @@
+use GFX.Scene3D.ReflectionProbe.Capture as ProbeView
 use GFX.Color
 use GFX.Scene3D.Geometry
 use GFX.Scene3D.Gizmos.Frame as GizmoFrame
@@ -148,9 +149,12 @@ func material(
     double_sided:bool,
     unlit:bool,
     canvas_panel:bool,
-    camera_position:Math.Vec3
+    camera_position:Math.Vec3,
+    reflection:ProbeView? = null,
+    probe_mip:int = 0,
+    ssao:bool = false
 ) str {
-    var bytes = storage(176)
+    var bytes = storage(224)
     let address = C.address_bits(C.mutable_string_pointer(bytes))
     write_vec4(address, 0, Math.Vec4(
         value.metallic,
@@ -194,6 +198,15 @@ func material(
         value.mottling,
         value.translucency
     ))
+    if probe_mip > 0 {
+        if let probe = reflection {
+            var ao = 0.0
+            if ssao { ao = 1.0 }
+            write_vec4(address,176,Math.Vec4(probe.position,Math.max(probe.intensity,0.0)))
+            write_vec4(address,192,Math.Vec4(probe.minimum,probe_mip as float))
+            write_vec4(address,208,Math.Vec4(probe.maximum,ao))
+        }
+    }
     return bytes
 }
 

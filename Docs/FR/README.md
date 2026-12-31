@@ -100,6 +100,35 @@ Le renderer gère textures de couleur, normale, metallic-roughness, occlusion et
 profondeur. Le sampler par défaut répète, filtre linéairement, génère les
 mipmaps et utilise l’anisotropie.
 
+## Sondes de réflexion locales
+
+Partagez une même sonde entre les matériaux opaques éclairés d’une pièce.
+Placez le point de capture dans un espace dégagé, strictement à l’intérieur
+des limites de la pièce en coordonnées monde. La résolution par face doit
+être une puissance de deux de 16 à 1024 (256 par défaut).
+
+```silex
+var room = Scene3D.ReflectionProbe(
+    position:Math.Vec3(0.0,7.0,0.0),
+    minimum:Math.Vec3(-30.0,-0.5,-40.0),
+    maximum:Math.Vec3(30.0,14.0,40.0),
+    resolution:512)
+var settings = Scene3D.MaterialSettings(reflection_probe:room)
+```
+
+Le moteur capture six vues HDR au premier usage. Elles contiennent les
+maillages opaques et masqués, les ombres disponibles et le ciel visible.
+Les surfaces translucides, les panneaux Canvas et les réflexions récursives
+sont exclus. Appelez `room.invalidate()` après une modification du décor
+ou de la lumière. Déplacer la caméra ou régler `room.intensity` (1 par
+défaut) ne nécessite aucune nouvelle capture.
+
+La projection sur la boîte corrige la parallaxe de la pièce. Les objets
+intérieurs restent approximatifs. La rugosité sélectionne le niveau de mipmap.
+Hors de la boîte ou sans prise en charge des cubemaps HDR en cible de rendu,
+le matériau conserve son environnement habituel. Une sonde de 512 pixels
+occupe environ 16 Mio par moteur de rendu, mipmaps comprises.
+
 ## Sprites et billboards
 
 `Sprite` rend une image sur un quad 3D sans passer par un mesh ou un matériau

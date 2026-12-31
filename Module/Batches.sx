@@ -1,3 +1,4 @@
+use GFX.Scene3D.ReflectionProbe.Capture as ProbeView
 use GFX.GPU
 use GFX.Scene2D.CanvasSurface.CanvasSurface
 use GFX.Scene3D.Material
@@ -47,6 +48,7 @@ package struct Draw {
     let settings:DrawSettings
     let distance:float
     let textures:GFX.Scene3D.Material.MaterialTextures
+    let reflection_probe:ProbeView? = null
     var panel_surface:CanvasSurface?
     let position:Math.Vec3
 }
@@ -98,6 +100,7 @@ package class SpatialChunk {
 }
 
 package class Batch {
+    var probe_index:int = -1
     var cache:int
     var settings:DrawSettings
     var draw_index:int
@@ -139,6 +142,7 @@ package class Batch {
     }
 
     func reset(draw:@Draw, draw_index:int) {
+        self.probe_index = -1
         let reuses_explicit_instances = draw.instance_revision > 0 &&
             self.source_revision > 0 &&
             self.source_identity == draw.instance_identity &&
@@ -169,6 +173,7 @@ package class Batch {
             self.settings.casts_shadows == draw.settings.casts_shadows &&
             self.settings.shadow_distance == draw.settings.shadow_distance &&
             self.settings.shadow_cascades == draw.settings.shadow_cascades &&
+            same_probe(source.reflection_probe,draw.reflection_probe) &&
             same_material(source.material, draw.material) &&
             same_textures(source.textures, draw.textures) &&
             same_panel_surface(source.panel_surface, draw.panel_surface)
@@ -314,6 +319,14 @@ func model_radius(model:Math.Mat4, local_radius:float) float {
         Math.max(model.x.xyz().length(), model.y.xyz().length()),
         model.z.xyz().length()
     )
+}
+
+func same_probe(left:ProbeView?, right:ProbeView?) bool {
+    if let a = left {
+        if let b = right { return a.matches(b) && a.intensity == b.intensity }
+        return false
+    }
+    return right == null
 }
 
 func same_material(left:Material, right:Material) bool {

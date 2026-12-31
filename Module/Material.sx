@@ -1,5 +1,6 @@
 use GFX.Assets.Image
 use GFX.Color
+use GFX.Scene3D.ReflectionProbe
 use STD.Math
 
 public enum AlphaMode {
@@ -53,6 +54,7 @@ public struct MaterialTextures {
 }
 
 public class MaterialSettings {
+    var reflection_probe:ReflectionProbe? = null
     var textures:MaterialTextures
     var alpha:AlphaMode
     var alpha_cutoff:float
@@ -64,13 +66,15 @@ public class MaterialSettings {
         alpha:AlphaMode = AlphaMode.opaque,
         alpha_cutoff:float = 0.5,
         double_sided:bool = false,
-        unlit:bool = false
+        unlit:bool = false,
+        reflection_probe:ReflectionProbe? = null
     ) {
         self.textures = textures
         self.alpha = alpha
         self.alpha_cutoff = alpha_cutoff
         self.double_sided = double_sided
         self.unlit = unlit
+        self.reflection_probe = reflection_probe
     }
 }
 

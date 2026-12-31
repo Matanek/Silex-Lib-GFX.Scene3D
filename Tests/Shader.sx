@@ -24,3 +24,8 @@ test "compile HDR downsampling and composition" {
     assert(down.layout().fragment.entry == "fragment_main")
     assert(compose.layout().fragment.entry == "compose_main")
 }
+
+test "compile local cubemap reflections with optional SSAO" {
+    let program = GPU.ShaderProgram.hlsl(file:"../Shaders/Forward.hlsl", fragment:"probe_main")
+    assert(program.layout().fragment.entry == "probe_main")
+}

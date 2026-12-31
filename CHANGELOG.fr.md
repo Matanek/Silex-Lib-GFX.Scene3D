@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Ajout de `ReflectionProbe` pour les reflets locaux sur les matériaux opaques éclairés, avec projection sur boîte et capture HDR en cache.
+
 - Correction des triangles sombres aux raccords des ombres ponctuelles sur les marches.
 
 - Le rendu évite les calculs de ciel derrière les surfaces opaques et adapte le filtrage des ombres et la diffusion solaire. La composition du halo utilise une lecture bilinéaire par niveau. Le ciel réutilise une table de bruit volumétrique et les matériaux ignorent les textures absentes.

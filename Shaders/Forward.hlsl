@@ -26,6 +26,9 @@ cbuffer MaterialUniforms : register(b0, space3) {
     float4 emissionTransform;
     float4 textureRotationsA;
     float4 textureRotationsB;
+    float4 probeOriginIntensity;
+    float4 probeMinMip;
+    float4 probeMaxAO;
 };
 
 struct LightData {
@@ -83,6 +86,9 @@ SamplerState emissionSampler : register(s5, space2);
 
 Texture2D<float4> ambientMap : register(t6, space2);
 SamplerState ambientSampler : register(s6, space2);
+
+TextureCube<float4> reflectionMap : register(t7, space2);
+SamplerState reflectionSampler : register(s7, space2);
 
 struct VertexOutput {
     float3 worldPosition : TEXCOORD0;
@@ -264,14 +270,32 @@ float3 environment_radiance(float3 direction, float roughness) {
     return max(lerp(color, averageSky, blur * 0.55), 0.0);
 }
 
+// Intersect the reflected ray with the room, then look back from the
+// capture point to the hit. Cube layer +Z faces world -Z (right-handed view).
+float3 local_specular(float3 position, float3 ray, float roughness, float3 fallback) {
+    if (any(position < probeMinMip.xyz) || any(position > probeMaxAO.xyz)) return fallback;
+    float3 wall = lerp(probeMinMip.xyz, probeMaxAO.xyz, step(0.0, ray));
+    float3 travel = abs(wall - position) / max(abs(ray), 1e-6);
+    travel = lerp(1e20, travel, step(1e-6, abs(ray)));
+    float distance = min(travel.x, min(travel.y, travel.z));
+    float3 lookup = position + distance * ray - probeOriginIntensity.xyz;
+    lookup.z = -lookup.z;
+    // A rough surface subtends a wider cone. Sample the filtered radiance
+    // pyramid at a resolution-independent angular footprint.
+    float lod = max(0.0, probeMinMip.w + log2(max(roughness * roughness * 0.22, 1e-6)));
+    return reflectionMap.SampleLevel(reflectionSampler, lookup, lod).rgb * probeOriginIntensity.w;
+}
+
 float3 evaluate_environment(
+    bool localProbe,
+    float3 position,
     float3 normal,
     float3 viewDirection,
     float3 albedo,
     float metallic,
     float roughness
 ) {
-    if (environmentSunShape.z < 0.5) return 0.0;
+    if (!localProbe && environmentSunShape.z < 0.5) return 0.0;
     const float normalView = saturate(dot(normal, viewDirection));
     const float3 reflectance = lerp(0.04, albedo, metallic);
     const float3 fresnel = fresnel_schlick_roughness(
@@ -291,9 +315,9 @@ float3 evaluate_environment(
     const float3 diffuse = irradiance * albedo *
         diffuseWeight * environmentNightZenith.a;
     const float3 reflection = reflect(-viewDirection, normal);
-    const float3 specular = environment_radiance(reflection, roughness) *
-        fresnel * environmentSunColor.a;
-    return diffuse + specular;
+    float3 radiance = environmentSunShape.z < 0.5 ? 0.0 : environment_radiance(reflection, roughness) * environmentSunColor.a;
+    if (localProbe) radiance = local_specular(position, reflection, roughness, radiance);
+    return (environmentSunShape.z < 0.5 ? 0.0 : diffuse) + radiance * fresnel;
 }
 
 void projector_basis(float3 forward, out float3 right, out float3 up) {
@@ -881,7 +905,7 @@ float grain(float3 p) {
     return lerp(layers.x, layers.y, f.z);
 }
 
-float4 shade_surface(VertexOutput input, bool frontFace, bool allowClip, bool ssao) {
+float4 shade_surface(VertexOutput input, bool frontFace, bool allowClip, bool ssao, bool localProbe) {
     // Uniform per draw. Absent maps have neutral values.
     const uint flags = (uint)materialSettings.w;
     const float2 albedoUv = transformed_uv(
@@ -998,6 +1022,7 @@ float4 shade_surface(VertexOutput input, bool frontFace, bool allowClip, bool ss
         reflectance * (1.0 - roughness * 0.5);
     float3 color = ambientMaterial * ambientLight.rgb * ambientLight.a * occlusion;
     color += evaluate_environment(
+        localProbe, input.worldPosition,
         normal,
         viewDirection,
         albedo,
@@ -1065,13 +1090,17 @@ float4 shade_surface(VertexOutput input, bool frontFace, bool allowClip, bool ss
 // Opaque geometry never discards. Let the GPU reject hidden fragments before
 // running the material, lighting and shadow calculations.
 float4 opaque_main(VertexOutput input, bool frontFace : SV_IsFrontFace) : SV_Target0 {
-    return shade_surface(input, frontFace, false, false);
+    return shade_surface(input, frontFace, false, false, false);
 }
 
 float4 fragment_main(VertexOutput input, bool frontFace : SV_IsFrontFace) : SV_Target0 {
-    return shade_surface(input, frontFace, true, false);
+    return shade_surface(input, frontFace, true, false, false);
 }
 
 float4 occluded_main(VertexOutput input, bool frontFace : SV_IsFrontFace) : SV_Target0 {
-    return shade_surface(input, frontFace, false, true);
+    return shade_surface(input, frontFace, false, true, false);
+}
+
+float4 probe_main(VertexOutput input, bool frontFace : SV_IsFrontFace) : SV_Target0 {
+    return shade_surface(input, frontFace, false, probeMaxAO.w > 0.5, true);
 }

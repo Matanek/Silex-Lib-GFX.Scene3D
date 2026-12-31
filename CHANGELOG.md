@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Added `ReflectionProbe` for local reflections on lit opaque materials with box projection and cached HDR capture.
+
 - Fixed dark triangles at point shadow face seams on stairs.
 
 - Skip sky shading behind opaque surfaces, adapt shadow filtering and sunlight scattering, and composite bloom with one bilinear read per level. Reuse a noise table for clouds and skip missing material maps.
