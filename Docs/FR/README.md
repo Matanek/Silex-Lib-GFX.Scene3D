@@ -614,3 +614,8 @@ En HDR, `ToneMapping.bloom` règle l’intensité du halo sur trois résolutions
 À zéro, le moteur saute les trois passes de filtrage. `ToneMapping.grading`
 va de 0 à 1 et refroidit les ombres en réchauffant les hautes lumières.
 Les deux effets sont désactivés par défaut. La vue isolée du SSAO les ignore.
+
+En composition HDR, `ToneMapping.sharpness` accentue les détails avant
+l’ajout du halo. Sa valeur est limitée à l’intervalle de 0 à 1. À zéro
+(valeur par défaut), le shader ignore les quatre lectures voisines.
+Le gain diminue sur les forts contrastes pour préserver les bords lumineux.

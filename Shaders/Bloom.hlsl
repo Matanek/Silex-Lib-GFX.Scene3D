@@ -88,6 +88,17 @@ float3 tone_map(float3 color) {
 float4 compose_main(VertexOutput input) : SV_Target0 {
     float2 uv = input.clip * float2(0.5, -0.5) + 0.5;
     float4 scene = sourceMap.SampleLevel(sourceSampler, uv, 0);
+    // Sharpen scene detail before bloom. Bound the gain in linear light and
+    // fade it across large luminance jumps to avoid ringing around emitters.
+    const float strength = saturate(toneMappingSettings.w);
+    [branch] if (strength > 0.0) {
+        const float3 weights = float3(0.2126, 0.7152, 0.0722);
+        float center = dot(scene.rgb, weights);
+        float surround = dot(tent(sourceMap, sourceSampler, uv), weights);
+        float contrast = (center - surround) / (center + surround + 0.012);
+        float gain = clamp(contrast * 1.8, -0.22, 0.22);
+        scene.rgb *= 1.0 + strength * gain * (1.0 - smoothstep(0.35, 0.85, abs(contrast)));
+    }
     if (effects.x > 0.0) {
         scene.rgb += effects.x * (0.25 * narrow.SampleLevel(narrowSampler, uv, 0).rgb +
             0.35 * mediumMap.SampleLevel(mediumSampler, uv, 0).rgb + 0.40 * wide.SampleLevel(wideSampler, uv, 0).rgb);

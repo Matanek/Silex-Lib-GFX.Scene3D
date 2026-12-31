@@ -663,3 +663,8 @@ In HDR mode, `ToneMapping.bloom` sets the halo strength across three scales.
 Zero skips all three filter passes. `ToneMapping.grading` ranges from 0 to 1
 and cools shadows while warming highlights. Both effects default to zero.
 The isolated SSAO view bypasses both.
+
+In HDR composition, `ToneMapping.sharpness` enhances detail before adding
+bloom. The shader clamps the strength to the 0–1 range. At zero (the default)
+it skips the four neighboring samples. Gain falls off across high contrast
+edges to limit ringing around highlights.

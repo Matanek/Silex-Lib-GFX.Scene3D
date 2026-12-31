@@ -533,3 +533,47 @@ test "directional irradiance lights a wall and detaches without residual energy"
     application.add_after_system(Application.Schedule.render, inspect_volume)
     assert(application.run() == 0)
 }
+
+func create_dim_edge(world:&ECS.World, meshes:&Scene3D.Meshes) {
+    world.spawn(ECS.EntityRecipe()
+        ..with(Scene3D.Transform(position:Math.Vec3(0.0,0.0,5.0)))
+        ..with(Scene3D.Camera(vertical_fov:Math.radians(90.0))))
+    world.spawn(ECS.EntityRecipe()
+        ..with(Scene3D.Transform())
+        ..with(Scene3D.Mesh(meshes.add(Scene3D.Geometry.Cube.make())))
+        ..with(Scene3D.Material(emission:Color.white(),emission_intensity:0.09)))
+}
+
+func inspect_detail(device:@GPU.Device, surface:@GPU.Surface,
+    renderer:@Renderer, tone:&Scene3D.ToneMapping, controller:&Application.Controller) {
+    let pixels = read_scene(device,surface,renderer)
+    let center = pixels[(64*128+64)*4] as int
+    var peak = center
+    var x = 65
+    while x < 78 {
+        let value = pixels[(64*128+x)*4] as int
+        if value > peak { peak = value }
+        x++
+    }
+    assert(center > 10 && center < 230 && pixels[(64*128+79)*4] == 0)
+    if tone.sharpness == 0.0 {
+        assert(peak == center)
+        tone.sharpness = 1.0
+    } else {
+        assert(peak > center+2 && peak < center+32)
+        controller.stop()
+    }
+}
+
+test "HDR sharpening lifts a dim edge without a halo on black" {
+    var application = Application()
+    application.add_plugin(WindowPlugin(WindowPlugin.Settings()
+        ..width = 128 ..height = 128 ..hidden = true))
+    application.add_plugin(Rendering.Plugin(Rendering.Plugin.Settings(
+        antialiasing:Rendering.Antialiasing.none,presentation:false)))
+    application.add_resource(Scene3D.ToneMapping.aces())
+    application.add_plugin(Scene3D.Plugin(hdr:true))
+    application.add_system(Application.Schedule.startup,create_dim_edge)
+    application.add_after_system(Application.Schedule.render,inspect_detail)
+    assert(application.run() == 0)
+}

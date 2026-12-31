@@ -1103,7 +1103,7 @@ package class Renderer {
 
     private func post_parameters(pass:@GPU.RenderPass, extract:float) {
         let tone = self.tone_mapping
-        var parameters = Packing.vector(Math.Vec4(tone.method.raw_value as float, tone.exposure, tone.white_point, 0.0))
+        var parameters = Packing.vector(Math.Vec4(tone.method.raw_value as float, tone.exposure, tone.white_point, tone.sharpness))
         var opaque = 0.0
         if self.reconstructs() { opaque = 1.0 }
         parameters += Packing.vector(Math.Vec4(tone.bloom, tone.grading, extract, opaque))
