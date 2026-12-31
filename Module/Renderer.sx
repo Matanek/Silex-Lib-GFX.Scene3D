@@ -140,6 +140,10 @@ package class Renderer {
     private var focal_pixels:float = 0.0
     private var ray_slot:int = -1
     private var ray_map:GPU.Texture? = null
+    private var previous_rays:GPU.Texture? = null
+    private var previous_projection:Math.Mat4 = Math.Mat4.identity()
+    private var previous_eye:Math.Vec3 = Math.Vec3()
+    private var ray_phase:int = 0
     private var ray_pipeline:GPU.GraphicsPipeline? = null
     private var ambient_map:GPU.Texture? = null
     private var occlusion_pipeline:GPU.GraphicsPipeline? = null
@@ -616,6 +620,16 @@ package class Renderer {
         self.probe_batches.clear()
         self.rebuild_batches(device)
         self.refresh_batch_resources(device, catalog, images)
+        if let volume = self.skybox.irradiance {
+            if images.contains(volume.atlas) {
+                let atlas = images.get(volume.atlas)
+                if atlas.width() % 4 != 0 || atlas.width() < 8 ||
+                    atlas.height() % volume.layers != 0 || atlas.height() / volume.layers < 2 {
+                    panic("IrradianceVolume requires four XZ tiles per layer with at least 2x2 probes")
+                }
+                self.refresh_material_texture(device,images,MaterialTexture(volume.atlas),false)
+            } else { self.skybox.irradiance = null }
+        }
         self.refresh_sprite_resources(device, images)
         self.prepare_sprite_instances(device)
         self.rebuild_batch_bounds()
@@ -649,7 +663,12 @@ package class Renderer {
         self.prepare_gizmos(device)
         self.render_shadows(device, panels)
         self.prepare_probes(device)
-        self.ray_slot = self.reduced_sun()
+        let slot = self.reduced_sun()
+        if slot < 0 || slot != self.ray_slot || !self.skybox.sun_ray_temporal {
+            self.previous_rays = null
+            self.ray_phase = 0
+        }
+        self.ray_slot = slot
         if self.uses_screen_map() { self.render_screen_map(device) }
         if self.compose != null && self.camera_ready && self.viewport.x > 0.0 && self.viewport.y > 0.0 &&
             !(self.occlusion.visualize && self.uses_occlusion()) {
@@ -730,7 +749,8 @@ package class Renderer {
             var pass = commands.render(colors,GPU.DepthTarget(texture:depth))
             var lighting = self.lighting_uniform
             var shadows = self.shadow_uniform
-            pass.fragment_uniform(1,lighting,1520)
+            self.bind_irradiance(pass)
+            pass.fragment_uniform(1,lighting,1552)
             pass.fragment_uniform(2,tone,32)
             pass.fragment_uniform(3,shadows,3600)
             if let atlas = self.shadow_texture {
@@ -828,6 +848,8 @@ package class Renderer {
         if resize {
             self.ambient_map = null
             self.ray_map = null
+            self.previous_rays = null
+            self.ray_phase = 0
         }
         if self.uses_occlusion() && self.ambient_map == null {
             self.raw_occlusion = device.texture(GPU.TextureSettings(
@@ -880,7 +902,10 @@ package class Renderer {
                         screen.fragment_sampler(0, positions, nearest)
                         var parameters = Packing.vector(Math.Vec4(self.occlusion.radius,
                             Math.max(self.occlusion.strength, 0.0), self.focal_pixels * 0.5, self.orthographic))
-                        screen.fragment_uniform(0, parameters, 16)
+                        var horizons = 0.0
+                        if self.occlusion.horizons { horizons = 1.0 }
+                        parameters += Packing.vector(Math.Vec4(horizons,0.0,0.0,0.0))
+                        screen.fragment_uniform(0, parameters, 32)
                         screen.draw(3)
                         screen.finish()
                         if let filter = self.occlusion_filter {
@@ -888,7 +913,7 @@ package class Renderer {
                                 var filtered = commands.render(GPU.ColorTarget(texture:self.ambient_map))
                                 filtered.bind(filter)
                                 filtered.fragment_sampler(0, raw, nearest)
-                                filtered.fragment_uniform(0, parameters, 16)
+                                filtered.fragment_uniform(0, parameters, 32)
                                 filtered.draw(3)
                                 filtered.finish()
                             }
@@ -905,6 +930,18 @@ package class Renderer {
                     GPU.GraphicsPipelineSettings(rasterizer:GPU.RasterizerState(cull:GPU.Cull.none),
                         color_targets:targets, name:"GFX.Scene3D half-resolution sun rays"))
             }
+            // Keep at most two targets. The first frame never reads uninitialized pixels.
+            var history:GPU.Texture? = null
+            var weight = 0.0
+            if self.skybox.sun_ray_temporal {
+                if self.ray_phase > 0 {
+                    history = self.ray_map
+                    self.ray_map = self.previous_rays
+                    let distance = self.camera_position.subtract(self.previous_eye).length()
+                    weight = 0.86 * Math.max(0.0,1.0-distance*2.0)
+                }
+                self.previous_rays = history
+            }
             if self.ray_map == null {
                 self.ray_map = device.texture(GPU.TextureSettings(
                     format:GPU.TextureFormat.rgba16_float, width:width, height:height,
@@ -920,18 +957,26 @@ package class Renderer {
                 if let nearest = self.nearest_sampler {
                     if let positions = self.positions {
                         screen.fragment_sampler(1,positions,nearest)
+                        if let previous = history { screen.fragment_sampler(3,previous,nearest) }
+                        else { screen.fragment_sampler(3,positions,nearest) }
                         if let ambient = self.ambient_map { screen.fragment_sampler(2,ambient,nearest) }
                         else { screen.fragment_sampler(2,positions,nearest) }
                     }
                 }
                 var inverse = Packing.instance_draw(self.view_projection.inverted(), Color.white())
-                var camera = Packing.ray_camera(self.camera_position)
+                var camera = Packing.ray_camera(self.camera_position,self.previous_projection)
                 var lighting = self.lighting_uniform
-                var settings = Packing.ray_settings(self.ray_slot,self.uses_occlusion())
+                var settings = Packing.ray_settings(self.ray_slot,self.uses_occlusion(),weight,
+                    self.ray_phase as float * 0.61803399)
+                if self.skybox.sun_ray_temporal {
+                    self.previous_projection = self.view_projection
+                    self.previous_eye = self.camera_position
+                    self.ray_phase = self.ray_phase % 233 + 1
+                }
                 var shadows = self.shadow_uniform
                 screen.vertex_uniform(0,inverse,80)
                 screen.fragment_uniform(0,camera,224)
-                screen.fragment_uniform(1,lighting,1520)
+                screen.fragment_uniform(1,lighting,1552)
                 screen.fragment_uniform(2,settings,32)
                 screen.fragment_uniform(3,shadows,3600)
                 screen.draw(3)
@@ -1073,20 +1118,29 @@ package class Renderer {
         }
     }
 
+    private func bind_irradiance(pass:@GPU.RenderPass) {
+        var texture = self.white_linear
+        if let volume = self.skybox.irradiance { texture = self.texture_for(volume.atlas,false) }
+        if let atlas = texture {
+            if let sampler = self.linear_clamp_sampler { pass.fragment_sampler(6,atlas,sampler) }
+        }
+    }
+
     private func draw_scene(pass:@GPU.RenderPass) {
         if self.depth_prepass && self.active_batches > 0 { self.prime_depth(pass) }
         if self.active_batches > 0 {
             var lighting = self.lighting_uniform
             var shadows = self.shadow_uniform
             var tone_mapping = self.tone_mapping_uniform
-            pass.fragment_uniform(1, lighting, 1520)
+            self.bind_irradiance(pass)
+            pass.fragment_uniform(1, lighting, 1552)
             pass.fragment_uniform(2, tone_mapping, 32)
             pass.fragment_uniform(3, shadows, 3600)
             if self.uses_screen_map() {
                 var combined = self.ambient_map
                 if self.ray_slot >= 0 { combined = self.ray_map }
                 if let ambient = combined {
-                    if let sampler = self.linear_clamp_sampler { pass.fragment_sampler(6, ambient, sampler) }
+                    if let sampler = self.linear_clamp_sampler { pass.fragment_sampler(7, ambient, sampler) }
                 }
             }
             if let texture = self.shadow_texture {
@@ -1119,10 +1173,10 @@ package class Renderer {
         if batch.probe_index >= 0 {
             var entry = self.probes[batch.probe_index]
             if let texture = entry.texture {
-                if let sampler = self.reflection_sampler { pass.fragment_sampler(7,texture,sampler) }
+                if let sampler = self.reflection_sampler { pass.fragment_sampler(8,texture,sampler) }
                 if !self.uses_screen_map() {
                     if let white = self.white_linear {
-                        if let linear = self.linear_clamp_sampler { pass.fragment_sampler(6,white,linear) }
+                        if let linear = self.linear_clamp_sampler { pass.fragment_sampler(7,white,linear) }
                     }
                 }
                 mip = entry.mip

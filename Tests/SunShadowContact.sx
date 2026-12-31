@@ -1,3 +1,4 @@
+use GFX.Assets.Image
 use GFX.Application
 use GFX.Color
 use GFX.ECS
@@ -282,7 +283,7 @@ func create_skylight(world:&ECS.World, meshes:&Scene3D.Meshes) {
 }
 
 func inspect_skylight(device:@GPU.Device, surface:@GPU.Surface,
-    renderer:@Renderer, controller:&Application.Controller) {
+    renderer:@Renderer, sky:&Scene3D.Skybox, probe:&SunSurfaceProbe, controller:&Application.Controller) {
     let pixels = read_scene(device, surface, renderer)
     let covered = pixels[(64 * 128 + 24) * 4] as int
     let partial = pixels[(64 * 128 + 80) * 4] as int
@@ -292,6 +293,7 @@ func inspect_skylight(device:@GPU.Device, surface:@GPU.Surface,
     print("Volume covered=$(covered), partial=$(partial), open=$(open), wire=$(wire), adjacent=$(adjacent)")
     assert(wire > covered + 5 && adjacent > wire + 25)
     assert(partial > covered + 10 && open > partial + 10)
+    if sky.sun_ray_temporal && probe.frame < 4 { probe.frame++; return }
     controller.stop()
 }
 
@@ -307,7 +309,11 @@ test "depth guided half-resolution sun rays work without ambient occlusion" {
     check_skylight(64, true)
 }
 
-func check_skylight(limit:int, reduced:bool = false) {
+test "temporal rays preserve a foreground wire across history swaps" {
+    check_skylight(24,true,true)
+}
+
+func check_skylight(limit:int, reduced:bool = false, temporal:bool = false) {
     var application = Application()
     application.add_plugin(WindowPlugin(WindowPlugin.Settings()
         ..width = 128 ..height = 128 ..hidden = true))
@@ -316,7 +322,8 @@ func check_skylight(limit:int, reduced:bool = false) {
     application.add_plugin(Scene3D.Plugin())
     application.add_resource(Scene3D.Skybox.procedural(Scene3D.ProceduralSky.afternoon())
         ..sun_scattering = 0.15 ..sun_ray_step = 0.1 ..sun_anisotropy = 0.0 ..sun_ray_max_steps = limit
-        ..sun_ray_half_resolution = reduced)
+        ..sun_ray_half_resolution = reduced ..sun_ray_temporal = temporal)
+    application.add_resource(SunSurfaceProbe())
     application.add_system(Application.Schedule.startup, create_skylight)
     application.add_after_system(Application.Schedule.render, inspect_skylight)
     assert(application.run() == 0)
@@ -472,5 +479,53 @@ test "clouds respond to drift and stay stable with frozen time or clear skies" {
     application.add_resource(Scene3D.Skybox.procedural(Scene3D.ProceduralSky.afternoon()))
     application.add_system(Application.Schedule.startup, look_up)
     application.add_after_system(Application.Schedule.render, inspect_clouds)
+    assert(application.run() == 0)
+}
+
+func create_volume(world:&ECS.World, meshes:&Scene3D.Meshes, images:&Image.Store, sky:&Scene3D.Skybox) {
+    build_roof(world,meshes,0.0,Color.white())
+    world.spawn(ECS.EntityRecipe()..with(Scene3D.AmbientLight(intensity:0.0)))
+    var data:uint8[] = []
+    var i = 0
+    while i < 32 {
+        // Only the +Z coefficient lights the front of the white wall.
+        var value:uint8 = 128
+        if i%8 < 2 { value = 0 }
+        if i%8 >= 6 { value = 228 }
+        data.append(value)
+        data.append(value)
+        data.append(value)
+        data.append(255 as uint8)
+        i++
+    }
+    let atlas = images.add(Image.rgba8(8,4,data))
+    sky.irradiance = Scene3D.IrradianceVolume(atlas,Math.Vec3(-1.0),2.0,2)
+}
+
+func inspect_volume(device:@GPU.Device, surface:@GPU.Surface, renderer:@Renderer,
+    sky:&Scene3D.Skybox, probe:&SunSurfaceProbe, controller:&Application.Controller) {
+    let pixels = read_scene(device,surface,renderer)
+    let lit = pixels[(64*128+64)*4+1] as int
+    print("Directional irradiance $(lit)")
+    if probe.frame == 0 {
+        assert(lit > 100)
+        sky.irradiance = null
+        probe.frame++
+    } else {
+        assert(lit < 10)
+        controller.stop()
+    }
+}
+
+test "directional irradiance lights a wall and detaches without residual energy" {
+    var application = Application()
+    application.add_plugin(WindowPlugin(WindowPlugin.Settings()
+        ..width = 128 ..height = 128 ..hidden = true))
+    application.add_plugin(Rendering.Plugin(Rendering.Plugin.Settings(
+        antialiasing:Rendering.Antialiasing.none, presentation:false)))
+    application.add_plugin(Scene3D.Plugin())
+    application.add_resource(SunSurfaceProbe())
+    application.add_system(Application.Schedule.startup, create_volume)
+    application.add_after_system(Application.Schedule.render, inspect_volume)
     assert(application.run() == 0)
 }

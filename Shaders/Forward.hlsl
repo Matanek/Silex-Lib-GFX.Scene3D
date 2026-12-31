@@ -56,6 +56,8 @@ cbuffer LightingUniforms : register(b1, space3) {
     float4 environmentHorizonGlow;
     float4 sunVolume;
     float4 sunGroundAlbedo; // RGB reflectance, W world-space ray step limit
+    float4 volumeOrigin;
+    float4 volumeGrid;
 };
 
 cbuffer ShadowUniforms : register(b3, space3) {
@@ -86,11 +88,13 @@ SamplerState occlusionSampler : register(s4, space2);
 Texture2D<float4> emissionMap : register(t5, space2);
 SamplerState emissionSampler : register(s5, space2);
 
-Texture2D<float4> ambientMap : register(t6, space2);
-SamplerState ambientSampler : register(s6, space2);
+Texture2D<float4> irradianceMap : register(t6, space2);
+SamplerState irradianceSampler : register(s6, space2);
+Texture2D<float4> ambientMap : register(t7, space2);
+SamplerState ambientSampler : register(s7, space2);
 
-TextureCube<float4> reflectionMap : register(t7, space2);
-SamplerState reflectionSampler : register(s7, space2);
+TextureCube<float4> reflectionMap : register(t8, space2);
+SamplerState reflectionSampler : register(s8, space2);
 
 struct VertexOutput {
     float3 worldPosition : TEXCOORD0;
@@ -286,6 +290,31 @@ float3 local_specular(float3 position, float3 ray, float roughness, float3 fallb
     // pyramid at a resolution-independent angular footprint.
     float lod = max(0.0, probeMinMip.w + log2(max(roughness * roughness * 0.22, 1e-6)));
     return reflectionMap.SampleLevel(reflectionSampler, lookup, lod).rgb * probeOriginIntensity.w;
+}
+
+// Linear filtering combines four neighbours within a slice. Invalid probes
+// contain zeros, so renormalizing after Y interpolation excludes solid cells.
+float3 indirect_light(float3 position, float3 normal) {
+    uint w, h;
+    irradianceMap.GetDimensions(w,h);
+    float3 size = float3(w * 0.25, volumeGrid.x, h / volumeGrid.x);
+    float3 p = (position - volumeOrigin.xyz) * volumeOrigin.w;
+    if (any(p < -0.5) || any(p > size - 0.5)) return 0.0;
+    p = clamp(p + normal * 0.32, 0.0, size - 1.0);
+    float layer = min(floor(p.y), size.y - 2.0);
+    float2 uv = (p.xz + float2(0.5, 0.5 + layer * size.z)) / float2(w,h);
+    float4 basis = float4(1.0,normal);
+    float3 sum = 0.0;
+    float valid = 0.0;
+    [unroll] for (int i = 0; i < 4; ++i) {
+        float2 at = uv + float2(i * 0.25, 0);
+        float4 a = irradianceMap.SampleLevel(irradianceSampler, at, 0);
+        float4 b = irradianceMap.SampleLevel(irradianceSampler, at + float2(0,rcp(size.y)), 0);
+        float4 value = lerp(a,b,p.y-layer);
+        valid = value.a;
+        sum += (value.rgb - (i == 0 ? 0.0 : valid * (128.0/255.0))) * basis[i];
+    }
+    return max(0.0,sum) * (volumeGrid.y / max(valid,0.15));
 }
 
 float3 evaluate_environment(
@@ -852,7 +881,7 @@ float3 sun_ground_bounce(int slot, float3 position, float3 normal) {
 
 // Single scattering along the visible segment. For a single orthographic
 // sun map the ray is affine in atlas space, so project only its endpoints.
-float sun_scattering(int slot, float3 position, float3 viewDirection, float2 pixel) {
+float sun_scattering(int slot, float3 position, float3 viewDirection, float2 pixel, float jitter) {
     if (shadowSettings[slot].x < 0.5 || shadowSlots[slot].y != 1.0) return 0.0;
     int face = (int)shadowSlots[slot].x;
     float3 start = mul(shadowMatrices[face], float4(cameraPosition.xyz, 1.0)).xyz;
@@ -870,7 +899,7 @@ float sun_scattering(int slot, float3 position, float3 viewDirection, float2 pix
         // Stratify the visible segment in world units. A fixed interleaved
         // gradient breaks up bands from repeated skylight bars without flicker.
         steps = (int)clamp(ceil(rayLength / sunVolume.x), 1.0, sunGroundAlbedo.w);
-        offset = frac(52.9829189 * frac(dot(floor(pixel), float2(0.06711056, 0.00583715))));
+        offset = frac(jitter + 52.9829189 * frac(dot(floor(pixel), float2(0.06711056, 0.00583715))));
         transmission = exp(-depth / float(steps));
         weight = 1.0 - transmission;
         // Henyey-Greenstein phase, normalized over the sphere.
@@ -915,8 +944,20 @@ float4 ray_main(RayVertex input) : SV_Target0 {
     if (depth <= 0.0) return 0.0;
     float ao = toneMappingSettings.y > 0.5 ? normalMap.SampleLevel(normalSampler, uv, 0).r : 0.0;
     float3 ray = input.world.xyz - cameraPosition.xyz * input.world.w;
+    float3 world = cameraPosition.xyz + depth * ray;
     float scattering = sun_scattering((int)toneMappingSettings.x,
-        cameraPosition.xyz + depth * ray, -normalize(ray), input.position.xy);
+        world, -normalize(ray), input.position.xy, toneMappingSettings.w);
+    if (toneMappingSettings.z > 0.0) {
+        // Previous view-projection columns occupy the unused material transforms.
+        float4 clip = albedoTransform * world.x + normalTransform * world.y +
+            metallicRoughnessTransform * world.z + occlusionTransform;
+        float2 prior = clip.xy / max(clip.w, 1e-5) * float2(0.5,-0.5) + 0.5;
+        if (clip.w > 0.0 && all(prior >= 0.0) && all(prior < 1.0)) {
+            float2 old = metallicRoughnessMap.SampleLevel(metallicRoughnessSampler, prior, 0).gb;
+            float valid = saturate(1.0 - abs(old.x - clip.w) / max(0.025, clip.w * 0.012));
+            scattering = lerp(scattering, old.y, valid * toneMappingSettings.z);
+        }
+    }
     return float4(ao, depth, scattering, 0.0);
 }
 
@@ -1120,6 +1161,8 @@ float4 shade_surface(VertexOutput input, bool frontFace, bool allowClip, bool ss
     const float3 ambientMaterial = albedo * (1.0 - metallic) +
         reflectance * (1.0 - roughness * 0.5);
     float3 color = ambientMaterial * ambientLight.rgb * ambientLight.a * occlusion;
+    [branch] if (volumeGrid.y > 0.0 && metallic < 1.0)
+        color += indirect_light(input.worldPosition, geometryNormal) * albedo * (1.0-metallic) * occlusion;
     color += evaluate_environment(
         localProbe, input.worldPosition,
         normal,
@@ -1153,7 +1196,7 @@ float4 shade_surface(VertexOutput input, bool frontFace, bool allowClip, bool ss
             float amount = -1.0;
             if (ssao && (flags >> 7) == uint(index + 1)) amount = reconstruct_rays(input);
             [branch] if (amount < 0.0)
-                amount = sun_scattering(index, input.worldPosition, viewDirection, input.position.xy);
+                amount = sun_scattering(index, input.worldPosition, viewDirection, input.position.xy, 0.0);
             color += lights[index].colorType.rgb * lights[index].directionIntensity.w * amount;
         }
         if (lights[index].colorType.w < 0.5 && any(sunGroundAlbedo.rgb > 0.0) && metallic < 1.0) {

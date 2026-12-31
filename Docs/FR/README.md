@@ -489,6 +489,35 @@ Si aucun ne convient, le moteur recalcule le rayon au pixel courant. Les
 autres soleils gardent leur calcul habituel. Le grain peut paraître plus doux
 et les faisceaux très fins perdre un peu de contraste.
 
+Activez `Skybox.sun_ray_temporal` avec les rayons à demi-résolution pour
+décaler les échantillons entre images. Une seconde cible RGBA16F conserve
+la profondeur et la diffusion précédentes. La reprojection rejette les points
+hors champ et les profondeurs incompatibles. Un déplacement de 0,5 unité
+ou plus coupe l’historique. Cette option vise les décors à soleil fixe.
+
+`AmbientOcclusion.horizons` remplace la spirale SSAO par deux coupes
+orthogonales de six échantillons. Le calcul intègre le cosinus entre les
+horizons visibles et conserve le filtre bilatéral. Les deux options sont
+désactivées par défaut.
+
+## Éclairage indirect précalculé
+
+Affectez à `Skybox.irradiance` un `Scene3D.IrradianceVolume` pour éclairer
+les surfaces diffuses. Le premier centre est `origin`, le pas uniforme
+`spacing` est positif et `layers` compte les couches Y. L’image RGBA8
+linéaire contient au moins deux sondes par axe. Empilez les couches dans l’ordre Y croissant
+à partir de la ligne zéro. Chaque couche juxtapose quatre tuiles XZ
+(X en colonne, Z en ligne) pour les coefficients constant, X, Y, Z.
+Pour chaque canal le shader calcule C + X·Nx + Y·Ny + Z·Nz en fonction
+de la normale géométrique. Encodez C sur 255 et les coefficients signés
+avec un biais de 128 après multiplication par 255. Utilisez un alpha de
+255 pour les sondes valides et quatre pixels nuls pour une sonde exclue.
+
+Le moteur interpole les sondes valides en espace monde. Ajustez `intensity`
+pour régler le gain. Après une modification de la lumière précalculée,
+invalidez les sondes de réflexion concernées. Voir le calcul au démarrage
+dans `FPSControllerTraining/Indirect.sx`.
+
 ## Variations de surface et feuillage
 
 `Material.mottling` fait varier la couleur de base à trois échelles en

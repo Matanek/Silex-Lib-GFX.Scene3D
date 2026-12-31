@@ -1,5 +1,6 @@
 cbuffer OcclusionSettings : register(b0, space3) {
     float4 settings; // world radius, strength, half-resolution focal length, orthographic
+    float4 options;
 };
 Texture2D<float4> sourceMap : register(t0, space2);
 SamplerState sourceSampler : register(s0, space2);
@@ -18,6 +19,11 @@ VertexOutput vertex_main(uint vertexId : SV_VertexID) {
     output.clip = clip;
     output.position = float4(clip, 0.0, 1.0);
     return output;
+}
+
+// Integral of the projected cosine between the view vector and a horizon.
+float arc(float angle, float n) {
+    return 0.25 * (cos(n) + 2.0 * angle * sin(n) - cos(2.0 * angle - n));
 }
 
 float2 fragment_main(VertexOutput input) : SV_Target0 {
@@ -39,6 +45,43 @@ float2 fragment_main(VertexOutput input) : SV_Target0 {
     const float bias = max(radius * 0.004, center.w * 0.0011);
     const float noise = frac(52.982 * frac(dot(floor(input.position.xy), float2(0.06711056, 0.00583715))));
     const float phase = noise * 6.2831853;
+    if (options.x > 0.5) {
+        float3 v = normalize(eye);
+        float visible = 0.0;
+        float total = 0.0;
+        // Two orthogonal slices, three probes on each side. Compare the
+        // visible integral to the unoccluded one for the same projected normal.
+        [unroll] for (int slice = 0; slice < 2; ++slice) {
+            float angle = phase + 1.57079633 * slice;
+            float2 dir = float2(cos(angle),sin(angle));
+            float3 tangent = float3(dir.x,-dir.y,0);
+            tangent = normalize(tangent - v * dot(v,tangent));
+            float2 projected = float2(dot(normal,v),dot(normal,tangent));
+            float weight = length(projected);
+            float n = atan2(projected.y,max(projected.x,1e-5));
+            [unroll] for (int side = -1; side <= 1; side += 2) {
+                float limit = 1.57079633 + n * side;
+                float horizon = cos(limit);
+                [unroll] for (int j = 0; j < 3; ++j) {
+                    float t = (j + 0.55 + noise * 0.45) / 3.0;
+                    float2 offset = round(dir * side * max(1.0, pixels * t * t));
+                    float2 coord = uv + offset / extent;
+                    float z = sourceMap.SampleLevel(sourceSampler, coord, 0).w;
+                    float2 xy = ortho ? offset * units : offset * units * z + ray * (z-center.w);
+                    float3 delta = float3(xy,center.w-z);
+                    float d2 = max(dot(delta,delta),1e-8);
+                    float c = (dot(delta,v)-bias) * rsqrt(d2);
+                    // Quantized offsets leave the analytic slice. Reject points
+                    // on or behind the actual tangent plane before integrating.
+                    if (dot(delta,normal) > bias && z > 0 && all(coord >= 0) && all(coord < 1))
+                        horizon = max(horizon,lerp(c,cos(limit),saturate(d2/(radius*radius))));
+                }
+                visible += weight * arc(acos(clamp(horizon,-1.0,1.0)), n*side);
+                total += weight * arc(limit,n*side);
+            }
+        }
+        return float2(clamp((1.0-visible/max(total,1e-5))*settings.y,0.0,0.85),center.w);
+    }
     const float2 axis = float2(cos(phase), sin(phase));
     float sum = 0.0;
     [unroll]

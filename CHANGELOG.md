@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Added baked directional diffuse lighting, horizon-based ambient occlusion and temporal reprojection for half-resolution sun rays.
+
 - Added an optional opaque Forward depth prepass with `Scene3D.Plugin(depth_prepass:true)`.
 
 - Optional half-resolution volumetric sunlight with depth-guided reconstruction via `Skybox.sun_ray_half_resolution`.

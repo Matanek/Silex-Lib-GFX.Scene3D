@@ -31,6 +31,7 @@ public use GFX.Scene3D.Scatter.Scatter
 public use GFX.Scene3D.Scatter.ScatterArea
 public use GFX.Scene3D.Selectable.Selectable
 public use GFX.Scene3D.Shadow.Shadow
+public use GFX.Scene3D.Skybox.IrradianceVolume
 public use GFX.Scene3D.Skybox.ProceduralSky
 public use GFX.Scene3D.Skybox.Skybox
 public use GFX.Scene3D.Sprite.Billboard

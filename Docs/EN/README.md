@@ -550,6 +550,31 @@ by proximity and depth. If none match, it integrates the original ray at
 that pixel. Other suns keep their usual path. Grain can appear smoother
 and very thin beams may lose some contrast.
 
+Enable `Skybox.sun_ray_temporal` with half-resolution rays to shift samples
+between frames. A second RGBA16F target stores previous depth and scattering.
+Reprojection rejects off-screen samples and incompatible depths. Moving
+0.5 units or more discards history. Use this for scenes with a fixed sun.
+
+`AmbientOcclusion.horizons` replaces the SSAO spiral with two perpendicular
+slices of six samples each. It integrates the cosine between visible horizons
+and keeps the bilateral filter. Both options default to false.
+
+## Baked indirect lighting
+
+Assign a `Scene3D.IrradianceVolume` to `Skybox.irradiance` for diffuse lighting.
+`origin` is the first probe centre, `spacing` is a positive uniform step
+and `layers` counts Y slices. Supply a linear RGBA8 atlas with at least two
+probes on each axis. Stack slices in increasing Y order starting at row zero.
+Each slice contains four adjacent XZ tiles (X columns, Z rows) for the
+constant, X, Y and Z coefficients. Each channel evaluates C + X·Nx + Y·Ny + Z·Nz
+ with the geometric normal. Multiply all coefficients by 255, adding
+128 to signed coefficients after scaling. Set alpha to 255 for valid probes
+and clear all four pixels for excluded probes.
+
+The renderer interpolates valid probes in world space. Adjust `intensity`
+to scale the result. Invalidate affected reflection probes after changing
+the bake. See `FPSControllerTraining/Indirect.sx` for a startup bake.
+
 ## Surface variation and foliage
 
 `Material.mottling` varies the base colour at three scales in world space.

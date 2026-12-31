@@ -1,3 +1,4 @@
+use GFX.Assets.Image
 use GFX.Color
 use STD.Math
 
@@ -163,6 +164,26 @@ enum Source:int {
     procedural = 1
 }
 
+// First-order diffuse lighting in a linear RGBA8 atlas. Each Y slice stores
+// four XZ tiles side by side: constant, X, Y, Z. Alpha marks valid probes.
+public struct IrradianceVolume {
+    let atlas:Image.Handle
+    let origin:Math.Vec3
+    let spacing:float
+    let layers:int
+    var intensity:float = 1.0
+
+    init(atlas:Image.Handle, origin:Math.Vec3, spacing:float, layers:int) {
+        if layers < 2 || !Math.is_finite(spacing) || spacing <= 0.0 {
+            panic("IrradianceVolume requires at least two layers and positive finite spacing")
+        }
+        self.atlas = atlas
+        self.origin = origin
+        self.spacing = spacing
+        self.layers = layers
+    }
+}
+
 // The sky visible behind a scene and used by its indirect PBR lighting. A
 // procedural sky is one source; image-based sources can be added independently.
 public struct Skybox {
@@ -176,6 +197,7 @@ public struct Skybox {
     var cloud_offset:float = 0.0
     var haze_density:float = 0.0
     var wind_phase:float = 0.0
+    var irradiance:IrradianceVolume? = null
     var ground_bounce:float = 0.0
     var sun_ground_albedo:Color = Color.black()
     var sun_ground_height:float = 0.0
@@ -185,6 +207,7 @@ public struct Skybox {
     var sun_anisotropy:float = 0.55
     var sun_ray_max_steps:int = 64
     var sun_ray_half_resolution:bool = false
+    var sun_ray_temporal:bool = false
 
     module init() {
         self.source = Source.none

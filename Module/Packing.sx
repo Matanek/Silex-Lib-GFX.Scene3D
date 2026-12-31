@@ -142,17 +142,20 @@ func vector(value:Math.Vec4) str {
 }
 
 // The volume entry point shares Forward's camera and shadow integration.
-func ray_camera(position:Math.Vec3) str {
+func ray_camera(position:Math.Vec3, previous:Math.Mat4) str {
     var bytes = storage(224)
-    write_vec4(C.address_bits(C.mutable_string_pointer(bytes)), 32, Math.Vec4(position,1.0))
+    let address = C.address_bits(C.mutable_string_pointer(bytes))
+    write_vec4(address, 32, Math.Vec4(position,1.0))
+    // The ray entry point has no material UV transforms.
+    write_mat4(address, 64, previous)
     return bytes
 }
 
-func ray_settings(slot:int, ambient:bool) str {
+func ray_settings(slot:int, ambient:bool, weight:float, phase:float) str {
     var bytes = storage(32)
     var enabled = 0.0
     if ambient { enabled = 1.0 }
-    write_vec4(C.address_bits(C.mutable_string_pointer(bytes)), 0, Math.Vec4(slot as float,enabled,0.0,0.0))
+    write_vec4(C.address_bits(C.mutable_string_pointer(bytes)), 0, Math.Vec4(slot as float,enabled,weight,phase))
     return bytes
 }
 
@@ -259,7 +262,7 @@ func lighting(frame:@LightingFrame, skybox:Skybox) str {
 }
 
 func refresh_lighting(bytes:&str, frame:@LightingFrame, skybox:Skybox) {
-    ensure_storage(bytes, 1520)
+    ensure_storage(bytes, 1552)
     let address = C.address_bits(C.mutable_string_pointer(bytes))
     write_color(address, 0, frame.ambient())
     write_vec4(address, 16, Math.Vec4(frame.count() as float, skybox.sun_scattering, skybox.wind_phase, skybox.ground_bounce))
@@ -291,6 +294,14 @@ func refresh_lighting(bytes:&str, frame:@LightingFrame, skybox:Skybox) {
     write_skybox(address, 1312, skybox)
     write_vec4(address, 1488, Math.Vec4(skybox.sun_ray_step, skybox.sun_anisotropy,
         skybox.sun_ground_height, skybox.sun_ground_radius))
+    var origin = Math.Vec4()
+    var grid = Math.Vec4()
+    if let volume = skybox.irradiance {
+        origin = Math.Vec4(volume.origin,1.0/volume.spacing)
+        grid = Math.Vec4(volume.layers as float,Math.max(0.0,volume.intensity),0.0,0.0)
+    }
+    write_vec4(address, 1520, origin)
+    write_vec4(address, 1536, grid)
     // The ground reflectance only needs RGB. Pack the per-view budget in W.
     write_color_vec4(address, 1504, skybox.sun_ground_albedo,
         Math.clamp(skybox.sun_ray_max_steps as float,1.0,64.0))
