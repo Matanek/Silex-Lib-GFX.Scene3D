@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Added world-space sampling and anisotropic scattering for sunlight through narrow openings.
+
 - Added `ReflectionProbe` for local reflections on lit opaque materials with box projection and cached HDR capture.
 
 - Fixed dark triangles at point shadow face seams on stairs.

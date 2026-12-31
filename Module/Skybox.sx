@@ -178,6 +178,8 @@ public struct Skybox {
     var wind_phase:float = 0.0
     var ground_bounce:float = 0.0
     var sun_scattering:float = 0.0
+    var sun_ray_step:float = 0.0
+    var sun_anisotropy:float = 0.55
 
     module init() {
         self.source = Source.none

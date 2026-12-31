@@ -264,6 +264,41 @@ test "roof blocks sunlight scattered between the camera and a dark wall" {
     assert(application.run() == 0)
 }
 
+func create_skylight(world:&ECS.World, meshes:&Scene3D.Meshes) {
+    build_roof(world, meshes, 0.0)
+    // Shade the far half of the middle ray. The right ray clears this strip.
+    let strip = meshes.add(Scene3D.Geometry.Cube.make(Math.Vec3(0.55, 0.2, 2.5)))
+    world.spawn(ECS.EntityRecipe()
+        ..with(Scene3D.Transform(position:Math.Vec3(0.275, 3.0, 1.25)))
+        ..with(Scene3D.Mesh(strip))
+        ..with(Scene3D.Material()))
+}
+
+func inspect_skylight(device:@GPU.Device, surface:@GPU.Surface,
+    renderer:@Renderer, controller:&Application.Controller) {
+    let pixels = read_scene(device, surface, renderer)
+    let covered = pixels[(64 * 128 + 24) * 4] as int
+    let partial = pixels[(64 * 128 + 80) * 4] as int
+    let open = pixels[(64 * 128 + 122) * 4] as int
+    print("Volume covered=$(covered), partial=$(partial), open=$(open)")
+    assert(partial > covered + 10 && open > partial + 10)
+    controller.stop()
+}
+
+test "world-space sun rays integrate the illuminated length below a skylight" {
+    var application = Application()
+    application.add_plugin(WindowPlugin(WindowPlugin.Settings()
+        ..width = 128 ..height = 128 ..hidden = true))
+    application.add_plugin(Rendering.Plugin(Rendering.Plugin.Settings(
+        antialiasing:Rendering.Antialiasing.none, presentation:false)))
+    application.add_plugin(Scene3D.Plugin())
+    application.add_resource(Scene3D.Skybox.procedural(Scene3D.ProceduralSky.afternoon())
+        ..sun_scattering = 0.15 ..sun_ray_step = 0.1 ..sun_anisotropy = 0.0)
+    application.add_system(Application.Schedule.startup, create_skylight)
+    application.add_after_system(Application.Schedule.render, inspect_skylight)
+    assert(application.run() == 0)
+}
+
 func create_emitter(world:&ECS.World, meshes:&Scene3D.Meshes) {
     world.spawn(ECS.EntityRecipe()
         ..with(Scene3D.Transform(position:Math.Vec3(0.0, 0.0, 5.0)))

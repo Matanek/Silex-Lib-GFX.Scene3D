@@ -521,6 +521,22 @@ sunlight between the camera and lit opaque or masked geometry. The effect
 samples a single orthographic shadow map 6 to 32 times per ray depending on
 optical depth. It skips cascaded and unshadowed suns. The default is zero.
 
+To resolve rays through narrow openings, set `sun_ray_step` in world units.
+This example assumes metres.
+
+```silex
+let sky = Scene3D.Skybox.procedural(Scene3D.ProceduralSky.afternoon())
+    ..sun_scattering = 0.0075 ..sun_ray_step = 0.4 ..sun_anisotropy = 0.55
+```
+
+A positive step enables single scattering with exponential attenuation
+toward the camera. The renderer takes 1 to 64 samples per pixel per sun,
+increasing the spacing on longer rays to cover the entire visible segment.
+The Henyey-Greenstein phase replaces the simplified phase. Zero anisotropy
+gives isotropic scattering. Positive `sun_anisotropy` emphasizes beams when
+looking toward the sun (default 0.55, clamped to −0.9 through 0.9).
+A zero step keeps the original mode. Retune density when switching modes.
+
 ## Surface variation and foliage
 
 `Material.mottling` varies the base colour at three scales in world space.

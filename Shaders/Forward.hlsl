@@ -54,6 +54,7 @@ cbuffer LightingUniforms : register(b1, space3) {
     float4 environmentSunGlow;
     float4 environmentHorizonGlowColor;
     float4 environmentHorizonGlow;
+    float4 sunVolume;
 };
 
 cbuffer ShadowUniforms : register(b3, space3) {
@@ -818,29 +819,45 @@ float3 evaluate_light(
 
 // Single scattering along the visible segment. For a single orthographic
 // sun map the ray is affine in atlas space, so project only its endpoints.
-float3 sun_scattering(int slot, float3 position, float3 viewDirection) {
+float3 sun_scattering(int slot, float3 position, float3 viewDirection, float2 pixel) {
     if (shadowSettings[slot].x < 0.5 || shadowSlots[slot].y != 1.0) return 0.0;
     int face = (int)shadowSlots[slot].x;
     float3 start = mul(shadowMatrices[face], float4(cameraPosition.xyz, 1.0)).xyz;
     float3 end = mul(shadowMatrices[face], float4(position, 1.0)).xyz;
-    // Short, optically thin rays contribute little even in full sun.
-    float depth = lightingSettings.y * length(cameraPosition.xyz - position);
+    float rayLength = length(cameraPosition.xyz - position);
+    float depth = lightingSettings.y * rayLength;
+    float mu = dot(viewDirection, normalize(lights[slot].directionIntensity.xyz));
+    float forward = saturate(mu);
+    float phase = 0.25 + 0.75 * forward * forward * forward;
     int steps = (int)clamp(ceil(depth * 512.0), 6.0, 32.0);
+    float offset = 0.5;
+    float transmission = 1.0;
+    float weight = (1.0 - exp(-depth)) / float(steps);
+    if (sunVolume.x > 0.0) {
+        // Stratify the visible segment in world units. A fixed interleaved
+        // gradient breaks up bands from repeated skylight bars without flicker.
+        steps = (int)clamp(ceil(rayLength / sunVolume.x), 1.0, 64.0);
+        offset = frac(52.9829189 * frac(dot(floor(pixel), float2(0.06711056, 0.00583715))));
+        transmission = exp(-depth / float(steps));
+        weight = 1.0 - transmission;
+        // Henyey-Greenstein phase, normalized over the sphere.
+        float g = clamp(sunVolume.y, -0.9, 0.9);
+        float denom = max(1.0 + g * g - 2.0 * g * mu, 0.01);
+        phase = (1.0 - g * g) / (4.0 * pbrPi * denom * sqrt(denom));
+    }
     float3 stepRay = (end - start) / float(steps);
     float visibility = 0.0;
     [loop]
     for (int i = 0; i < steps; ++i) {
-        float3 ndc = start + stepRay * (i + 0.5);
+        float3 ndc = start + stepRay * (i + offset);
         float2 uv = ndc.xy * float2(0.5, -0.5) + 0.5;
         if (all(saturate(uv) == uv) && ndc.z >= 0.0 && ndc.z <= 1.0) {
-            visibility += atlas_shadow_compare(uv, shadowAtlasRects[face],
+            visibility += weight * atlas_shadow_compare(uv, shadowAtlasRects[face],
                 shadowSettings[slot].z, ndc.z);
         }
+        weight *= transmission;
     }
-    float mu = saturate(dot(viewDirection, normalize(lights[slot].directionIntensity.xyz)));
-    float phase = 0.25 + 0.75 * mu * mu * mu;
-    return lights[slot].colorType.rgb * lights[slot].directionIntensity.w
-        * (1.0 - exp(-depth)) * phase * (visibility / float(steps));
+    return lights[slot].colorType.rgb * lights[slot].directionIntensity.w * phase * visibility;
 }
 
 float3 tone_map(float3 color) {
@@ -1051,7 +1068,7 @@ float4 shade_surface(VertexOutput input, bool frontFace, bool allowClip, bool ss
         mask &= mask - 1u;
         if (lightingSettings.y > 0.0 && environmentSunShape.z > 0.5 &&
             lights[index].colorType.w < 0.5 && materialSettings.x < 1.5) {
-            color += sun_scattering(index, input.worldPosition, viewDirection);
+            color += sun_scattering(index, input.worldPosition, viewDirection, input.position.xy);
         }
         color += evaluate_light(
             index,

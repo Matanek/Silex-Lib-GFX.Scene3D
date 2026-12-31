@@ -457,6 +457,24 @@ qui utilisent l’éclairage. Selon l’épaisseur optique, le moteur prélève 
 32 échantillons par rayon sur une carte d’ombres orthographique unique.
 Il ignore les soleils sans ombres ou à cascades. La valeur par défaut est zéro.
 
+Pour résoudre les rayons qui traversent des ouvertures étroites, réglez
+`sun_ray_step` en unités de monde. Cet exemple suppose une scène en mètres.
+
+```silex
+let sky = Scene3D.Skybox.procedural(Scene3D.ProceduralSky.afternoon())
+    ..sun_scattering = 0.0075 ..sun_ray_step = 0.4 ..sun_anisotropy = 0.55
+```
+
+Un pas positif active une intégration de la diffusion simple avec atténuation
+exponentielle sur le trajet vers la caméra. Le moteur répartit de 1 à 64
+échantillons par pixel et par soleil sur la distance visible. Au-delà de
+64 pas, il espace les échantillons pour couvrir toute la distance.
+La phase de Henyey-Greenstein remplace alors la phase simplifiée. Elle est
+isotrope à zéro. Une valeur positive de `sun_anisotropy` renforce les rayons
+quand on regarde vers le soleil (défaut 0,55, limites −0,9 et 0,9).
+Un pas nul conserve le mode précédent. La densité peut nécessiter un nouvel
+ajustement en changeant de mode.
+
 ## Variations de surface et feuillage
 
 `Material.mottling` fait varier la couleur de base à trois échelles en
