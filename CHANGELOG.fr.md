@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Calcul optionnel des rayons solaires à demi-résolution avec reconstruction guidée par la profondeur via `Skybox.sun_ray_half_resolution`.
+
 - Réglage du nombre maximal d’échantillons par rayon solaire avec `Skybox.sun_ray_max_steps` en mode à pas spatial. La valeur par défaut reste 64.
 
 - Rebond diffus sur un sol horizontal en fonction des ombres du soleil et de l’occlusion ambiante.

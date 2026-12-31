@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Optional half-resolution volumetric sunlight with depth-guided reconstruction via `Skybox.sun_ray_half_resolution`.
+
 - Set a per-ray sample budget with `Skybox.sun_ray_max_steps` for world-space sun scattering. The default remains 64.
 
 - Added diffuse ground bounce driven by sun shadows and ambient occlusion.

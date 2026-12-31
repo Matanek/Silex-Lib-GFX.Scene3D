@@ -184,6 +184,7 @@ public struct Skybox {
     var sun_ray_step:float = 0.0
     var sun_anisotropy:float = 0.55
     var sun_ray_max_steps:int = 64
+    var sun_ray_half_resolution:bool = false
 
     module init() {
         self.source = Source.none

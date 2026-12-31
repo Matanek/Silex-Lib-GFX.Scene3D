@@ -21,6 +21,8 @@ test "afternoon sky keeps cloud drift and haze local to each environment" {
     let sky = ProceduralSky.afternoon()
     let clear = Skybox.procedural(sky)
     var cloudy = clear
+    cloudy.sun_ray_half_resolution = true
+    assert(!clear.sun_ray_half_resolution && cloudy.sun_ray_half_resolution)
     cloudy.sun_ray_max_steps = 24
     assert(clear.sun_ray_max_steps == 64 && cloudy.sun_ray_max_steps == 24)
     cloudy.cloud_cover = 0.4

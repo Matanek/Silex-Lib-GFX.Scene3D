@@ -266,6 +266,13 @@ test "roof blocks sunlight scattered between the camera and a dark wall" {
 
 func create_skylight(world:&ECS.World, meshes:&Scene3D.Meshes) {
     build_roof(world, meshes, 0.0)
+    // One pixel wide at x=110.5, between two half-resolution samples.
+    // Its short ray must not inherit the brighter wall behind it.
+    let wire = meshes.add(Scene3D.Geometry.Cube.make(Math.Vec3(0.009, 0.3, 0.001)))
+    world.spawn(ECS.EntityRecipe()
+        ..with(Scene3D.Transform(position:Math.Vec3(0.5394, 0.0, 2.6)))
+        ..with(Scene3D.Mesh(wire, casts_shadows:false))
+        ..with(Scene3D.Material(albedo:Color.black())))
     // Shade the far half of the middle ray. The right ray clears this strip.
     let strip = meshes.add(Scene3D.Geometry.Cube.make(Math.Vec3(0.55, 0.2, 2.5)))
     world.spawn(ECS.EntityRecipe()
@@ -280,7 +287,10 @@ func inspect_skylight(device:@GPU.Device, surface:@GPU.Surface,
     let covered = pixels[(64 * 128 + 24) * 4] as int
     let partial = pixels[(64 * 128 + 80) * 4] as int
     let open = pixels[(64 * 128 + 122) * 4] as int
-    print("Volume covered=$(covered), partial=$(partial), open=$(open)")
+    let wire = pixels[(64 * 128 + 110) * 4] as int
+    let adjacent = pixels[(64 * 128 + 111) * 4] as int
+    print("Volume covered=$(covered), partial=$(partial), open=$(open), wire=$(wire), adjacent=$(adjacent)")
+    assert(wire > covered + 5 && adjacent > wire + 25)
     assert(partial > covered + 10 && open > partial + 10)
     controller.stop()
 }
@@ -293,7 +303,11 @@ test "a smaller sun ray budget still covers the full skylight segment" {
     check_skylight(16)
 }
 
-func check_skylight(limit:int) {
+test "depth guided half-resolution sun rays work without ambient occlusion" {
+    check_skylight(64, true)
+}
+
+func check_skylight(limit:int, reduced:bool = false) {
     var application = Application()
     application.add_plugin(WindowPlugin(WindowPlugin.Settings()
         ..width = 128 ..height = 128 ..hidden = true))
@@ -301,7 +315,8 @@ func check_skylight(limit:int) {
         antialiasing:Rendering.Antialiasing.none, presentation:false)))
     application.add_plugin(Scene3D.Plugin())
     application.add_resource(Scene3D.Skybox.procedural(Scene3D.ProceduralSky.afternoon())
-        ..sun_scattering = 0.15 ..sun_ray_step = 0.1 ..sun_anisotropy = 0.0 ..sun_ray_max_steps = limit)
+        ..sun_scattering = 0.15 ..sun_ray_step = 0.1 ..sun_anisotropy = 0.0 ..sun_ray_max_steps = limit
+        ..sun_ray_half_resolution = reduced)
     application.add_system(Application.Schedule.startup, create_skylight)
     application.add_after_system(Application.Schedule.render, inspect_skylight)
     assert(application.run() == 0)

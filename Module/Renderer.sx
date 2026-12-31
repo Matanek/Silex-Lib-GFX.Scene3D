@@ -1,3 +1,4 @@
+use GFX.Scene3D.Lighting.Kind as LightKind
 use GFX.Scene3D.ReflectionProbe.Capture as ProbeView
 use GFX.Assets.Image
 use GFX.Color
@@ -137,6 +138,9 @@ package class Renderer {
     private var occlusion_filter:GPU.GraphicsPipeline? = null
     private var occlusion_preview:GPU.GraphicsPipeline? = null
     private var focal_pixels:float = 0.0
+    private var ray_slot:int = -1
+    private var ray_map:GPU.Texture? = null
+    private var ray_pipeline:GPU.GraphicsPipeline? = null
     private var ambient_map:GPU.Texture? = null
     private var occlusion_pipeline:GPU.GraphicsPipeline? = null
     private var positions:GPU.Texture? = null
@@ -636,7 +640,8 @@ package class Renderer {
         self.prepare_gizmos(device)
         self.render_shadows(device, panels)
         self.prepare_probes(device)
-        if self.uses_occlusion() { self.render_occlusion(device) }
+        self.ray_slot = self.reduced_sun()
+        if self.uses_screen_map() { self.render_screen_map(device) }
         if self.compose != null && self.camera_ready && self.viewport.x > 0.0 && self.viewport.y > 0.0 &&
             !(self.occlusion.visualize && self.uses_occlusion()) {
             self.render_hdr(device)
@@ -771,9 +776,26 @@ package class Renderer {
             self.viewport.x > 0.0 && self.viewport.y > 0.0
     }
 
+    private func reduced_sun() int {
+        if !self.skybox.enabled || !self.skybox.sun_ray_half_resolution ||
+            self.skybox.sun_scattering <= 0.0 || self.skybox.sun_ray_step <= 0.0 ||
+            !self.camera_ready || self.orthographic > 0.0 || self.viewport.x <= 0.0 ||
+            self.viewport.y <= 0.0 || (self.occlusion.visualize && self.uses_occlusion()) { return -1 }
+        var index = 0
+        for light in self.lighting.all() {
+            if light.kind == LightKind.sun && self.shadows.faces_for(index) == 1 { return index }
+            index++
+        }
+        return -1
+    }
+
+    private func uses_screen_map() bool {
+        return self.ray_slot >= 0 || self.uses_occlusion()
+    }
+
     // One visible layer at half resolution, independent of the MSAA backbuffer.
-    private func render_occlusion(device:@GPU.Device) {
-        if self.position_pipeline == null {
+    private func render_screen_map(device:@GPU.Device) {
+        if self.uses_occlusion() && self.occlusion_pipeline == null {
             let targets:GPU.ColorTargetFormat[] = [GPU.ColorTargetFormat(format:GPU.TextureFormat.rg16_float)]
             self.occlusion_pipeline = device.graphics_pipeline(
                 GPU.ShaderProgram.hlsl(file:"../Shaders/Occlusion.hlsl"),
@@ -783,6 +805,8 @@ package class Renderer {
                 GPU.ShaderProgram.hlsl(file:"../Shaders/Occlusion.hlsl", fragment:"filter_main"),
                 GPU.GraphicsPipelineSettings(rasterizer:GPU.RasterizerState(cull:GPU.Cull.none),
                     color_targets:targets, name:"GFX.Scene3D bilateral SSAO"))
+        }
+        if self.position_pipeline == null {
             self.position_pipeline = position_pipeline(device, GPU.Cull.back, self.frame_depth_format)
             self.position_double_sided = position_pipeline(device, GPU.Cull.none, self.frame_depth_format)
         }
@@ -793,6 +817,10 @@ package class Renderer {
             resize = texture.width() != width || texture.height() != height
         }
         if resize {
+            self.ambient_map = null
+            self.ray_map = null
+        }
+        if self.uses_occlusion() && self.ambient_map == null {
             self.raw_occlusion = device.texture(GPU.TextureSettings(
                 format:GPU.TextureFormat.rg16_float, width:width, height:height,
                 usage:GPU.TextureUsage(sampled:true, color_target:true),
@@ -801,6 +829,8 @@ package class Renderer {
                 format:GPU.TextureFormat.rg16_float, width:width, height:height,
                 usage:GPU.TextureUsage(sampled:true, color_target:true),
                 name:"GFX.Scene3D ambient visibility"))
+        }
+        if resize {
             self.positions = device.texture(GPU.TextureSettings(
                 format:GPU.TextureFormat.rgba16_float, width:width, height:height,
                 usage:GPU.TextureUsage(sampled:true, color_target:true),
@@ -832,28 +862,71 @@ package class Renderer {
             index++
         }
         pass.finish()
-        if let pipeline = self.occlusion_pipeline {
-            if let positions = self.positions {
-                if let nearest = self.nearest_sampler {
-                    var screen = commands.render(GPU.ColorTarget(texture:self.raw_occlusion))
-                    screen.bind(pipeline)
-                    screen.fragment_sampler(0, positions, nearest)
-                    var parameters = Packing.vector(Math.Vec4(self.occlusion.radius,
-                        Math.max(self.occlusion.strength, 0.0), self.focal_pixels * 0.5, self.orthographic))
-                    screen.fragment_uniform(0, parameters, 16)
-                    screen.draw(3)
-                    screen.finish()
-                    if let filter = self.occlusion_filter {
-                        if let raw = self.raw_occlusion {
-                            var filtered = commands.render(GPU.ColorTarget(texture:self.ambient_map))
-                            filtered.bind(filter)
-                            filtered.fragment_sampler(0, raw, nearest)
-                            filtered.fragment_uniform(0, parameters, 16)
-                            filtered.draw(3)
-                            filtered.finish()
+        if self.uses_occlusion() {
+            if let pipeline = self.occlusion_pipeline {
+                if let positions = self.positions {
+                    if let nearest = self.nearest_sampler {
+                        var screen = commands.render(GPU.ColorTarget(texture:self.raw_occlusion))
+                        screen.bind(pipeline)
+                        screen.fragment_sampler(0, positions, nearest)
+                        var parameters = Packing.vector(Math.Vec4(self.occlusion.radius,
+                            Math.max(self.occlusion.strength, 0.0), self.focal_pixels * 0.5, self.orthographic))
+                        screen.fragment_uniform(0, parameters, 16)
+                        screen.draw(3)
+                        screen.finish()
+                        if let filter = self.occlusion_filter {
+                            if let raw = self.raw_occlusion {
+                                var filtered = commands.render(GPU.ColorTarget(texture:self.ambient_map))
+                                filtered.bind(filter)
+                                filtered.fragment_sampler(0, raw, nearest)
+                                filtered.fragment_uniform(0, parameters, 16)
+                                filtered.draw(3)
+                                filtered.finish()
+                            }
                         }
                     }
                 }
+            }
+        }
+        if self.ray_slot >= 0 {
+            if self.ray_pipeline == null {
+                let targets:GPU.ColorTargetFormat[] = [GPU.ColorTargetFormat(format:GPU.TextureFormat.rgba16_float)]
+                self.ray_pipeline = device.graphics_pipeline(
+                    GPU.ShaderProgram.hlsl(file:"../Shaders/Forward.hlsl", vertex:"ray_vertex", fragment:"ray_main"),
+                    GPU.GraphicsPipelineSettings(rasterizer:GPU.RasterizerState(cull:GPU.Cull.none),
+                        color_targets:targets, name:"GFX.Scene3D half-resolution sun rays"))
+            }
+            if self.ray_map == null {
+                self.ray_map = device.texture(GPU.TextureSettings(
+                    format:GPU.TextureFormat.rgba16_float, width:width, height:height,
+                    usage:GPU.TextureUsage(sampled:true, color_target:true),
+                    name:"GFX.Scene3D ambient, depth and sun rays"))
+            }
+            if let pipeline = self.ray_pipeline {
+                var screen = commands.render(GPU.ColorTarget(texture:self.ray_map))
+                screen.bind(pipeline)
+                if let atlas = self.shadow_texture {
+                    if let sampler = self.shadow_sampler { screen.fragment_sampler(0,atlas,sampler) }
+                }
+                if let nearest = self.nearest_sampler {
+                    if let positions = self.positions {
+                        screen.fragment_sampler(1,positions,nearest)
+                        if let ambient = self.ambient_map { screen.fragment_sampler(2,ambient,nearest) }
+                        else { screen.fragment_sampler(2,positions,nearest) }
+                    }
+                }
+                var inverse = Packing.instance_draw(self.view_projection.inverted(), Color.white())
+                var camera = Packing.ray_camera(self.camera_position)
+                var lighting = self.lighting_uniform
+                var settings = Packing.ray_settings(self.ray_slot,self.uses_occlusion())
+                var shadows = self.shadow_uniform
+                screen.vertex_uniform(0,inverse,80)
+                screen.fragment_uniform(0,camera,224)
+                screen.fragment_uniform(1,lighting,1520)
+                screen.fragment_uniform(2,settings,32)
+                screen.fragment_uniform(3,shadows,3600)
+                screen.draw(3)
+                screen.finish()
             }
         }
         commands.submit()
@@ -978,8 +1051,10 @@ package class Renderer {
             pass.fragment_uniform(1, lighting, 1520)
             pass.fragment_uniform(2, tone_mapping, 32)
             pass.fragment_uniform(3, shadows, 3600)
-            if self.uses_occlusion() {
-                if let ambient = self.ambient_map {
+            if self.uses_screen_map() {
+                var combined = self.ambient_map
+                if self.ray_slot >= 0 { combined = self.ray_map }
+                if let ambient = combined {
                     if let sampler = self.linear_clamp_sampler { pass.fragment_sampler(6, ambient, sampler) }
                 }
             }
@@ -1014,7 +1089,7 @@ package class Renderer {
             var entry = self.probes[batch.probe_index]
             if let texture = entry.texture {
                 if let sampler = self.reflection_sampler { pass.fragment_sampler(7,texture,sampler) }
-                if !self.uses_occlusion() {
+                if !self.uses_screen_map() {
                     if let white = self.white_linear {
                         if let linear = self.linear_clamp_sampler { pass.fragment_sampler(6,white,linear) }
                     }
@@ -1044,7 +1119,7 @@ package class Renderer {
                 source.settings.double_sided,
                 source.settings.unlit,
                 source.settings.canvas_panel,
-                self.camera_position,source.reflection_probe,mip,self.uses_occlusion()
+                self.camera_position,source.reflection_probe,mip,self.uses_screen_map(),self.ray_slot
             )
             pass.vertex_uniform(0, vertex_uniform, 80)
             pass.fragment_uniform(0, material_uniform, 224)
@@ -1955,7 +2030,7 @@ package class Renderer {
             if settings.double_sided { return self.masked_double_sided_pipeline }
             return self.masked_pipeline
         }
-        if self.uses_occlusion() && !settings.unlit {
+        if self.uses_screen_map() && !settings.unlit {
             if settings.double_sided { return self.occluded_double_sided }
             return self.occluded_pipeline
         }

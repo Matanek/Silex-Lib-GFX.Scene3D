@@ -479,6 +479,16 @@ quand on regarde vers le soleil (défaut 0,55, limites −0,9 et 0,9).
 Un pas nul conserve le mode précédent. La densité peut nécessiter un nouvel
 ajustement en changeant de mode.
 
+Avec une caméra en perspective et un pas positif, activez
+`Skybox.sun_ray_half_resolution` pour intégrer les rayons du premier soleil
+à une seule carte d’ombre sur une grille de largeur et hauteur divisées par
+deux. Cette option est désactivée par défaut. La passe partage la profondeur
+de l’occlusion ambiante ou la produit si nécessaire. Sur les surfaces opaques
+éclairées, quatre voisins sont pondérés selon leur distance et leur profondeur.
+Si aucun ne convient, le moteur recalcule le rayon au pixel courant. Les
+autres soleils gardent leur calcul habituel. Le grain peut paraître plus doux
+et les faisceaux très fins perdre un peu de contraste.
+
 ## Variations de surface et feuillage
 
 `Material.mottling` fait varier la couleur de base à trois échelles en

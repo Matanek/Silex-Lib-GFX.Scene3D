@@ -852,7 +852,7 @@ float3 sun_ground_bounce(int slot, float3 position, float3 normal) {
 
 // Single scattering along the visible segment. For a single orthographic
 // sun map the ray is affine in atlas space, so project only its endpoints.
-float3 sun_scattering(int slot, float3 position, float3 viewDirection, float2 pixel) {
+float sun_scattering(int slot, float3 position, float3 viewDirection, float2 pixel) {
     if (shadowSettings[slot].x < 0.5 || shadowSlots[slot].y != 1.0) return 0.0;
     int face = (int)shadowSlots[slot].x;
     float3 start = mul(shadowMatrices[face], float4(cameraPosition.xyz, 1.0)).xyz;
@@ -890,7 +890,56 @@ float3 sun_scattering(int slot, float3 position, float3 viewDirection, float2 pi
         }
         weight *= transmission;
     }
-    return lights[slot].colorType.rgb * lights[slot].directionIntensity.w * phase * visibility;
+    return phase * visibility;
+}
+
+struct RayVertex {
+    float4 world : TEXCOORD0;
+    float4 position : SV_Position;
+};
+
+RayVertex ray_vertex(uint id : SV_VertexID) {
+    RayVertex output;
+    output.position = float4(id == 1 ? 3.0 : -1.0, id == 2 ? 3.0 : -1.0, 0.0, 1.0);
+    // Inverse VP with clip W=1 gives a ray per unit of linear eye depth.
+    output.world = mul(viewProjection, float4(output.position.xy, 0.5, 1.0));
+    return output;
+}
+
+// Reuse forward bindings t1 (positions), t2 (filtered AO), b2 (slot, AO enabled).
+float4 ray_main(RayVertex input) : SV_Target0 {
+    uint w, h;
+    albedoMap.GetDimensions(w, h);
+    float2 uv = input.position.xy / float2(w, h);
+    float depth = albedoMap.SampleLevel(albedoSampler, uv, 0).w;
+    if (depth <= 0.0) return 0.0;
+    float ao = toneMappingSettings.y > 0.5 ? normalMap.SampleLevel(normalSampler, uv, 0).r : 0.0;
+    float3 ray = input.world.xyz - cameraPosition.xyz * input.world.w;
+    float scattering = sun_scattering((int)toneMappingSettings.x,
+        cameraPosition.xyz + depth * ray, -normalize(ray), input.position.xy);
+    return float4(ao, depth, scattering, 0.0);
+}
+
+// A bilinear footprint with independent depth rejection per tap. Leave
+// subpixel foreground geometry to the exact integrator if no tap survives.
+float reconstruct_rays(VertexOutput input) {
+    uint w, h;
+    ambientMap.GetDimensions(w, h);
+    float depth = input.screen.z;
+    float2 extent = float2(w, h);
+    float2 pixel = input.screen.xy / depth * extent - 0.5;
+    float2 f = frac(pixel);
+    float2 sum = 0.0;
+    [unroll] for (int i = 0; i < 4; ++i) {
+        float2 offset = float2(i & 1, i >> 1);
+        float2 uv = (floor(pixel) + offset + 0.5) / extent;
+        float2 tap = ambientMap.SampleLevel(ambientSampler, uv, 0).gb;
+        float2 spatial = lerp(1.0 - f, f, offset);
+        float match = saturate(1.0 - abs(tap.x - depth) / max(depth * 0.025, 0.01));
+        float weight = tap.x > 0.0 ? spatial.x * spatial.y * match : 0.0;
+        sum += float2(tap.y, 1.0) * weight;
+    }
+    return sum.y > 0.001 ? sum.x / sum.y : -1.0;
 }
 
 float3 tone_map(float3 color) {
@@ -1101,7 +1150,11 @@ float4 shade_surface(VertexOutput input, bool frontFace, bool allowClip, bool ss
         mask &= mask - 1u;
         if (lightingSettings.y > 0.0 && environmentSunShape.z > 0.5 &&
             lights[index].colorType.w < 0.5 && materialSettings.x < 1.5) {
-            color += sun_scattering(index, input.worldPosition, viewDirection, input.position.xy);
+            float amount = -1.0;
+            if (ssao && (flags >> 7) == uint(index + 1)) amount = reconstruct_rays(input);
+            [branch] if (amount < 0.0)
+                amount = sun_scattering(index, input.worldPosition, viewDirection, input.position.xy);
+            color += lights[index].colorType.rgb * lights[index].directionIntensity.w * amount;
         }
         if (lights[index].colorType.w < 0.5 && any(sunGroundAlbedo.rgb > 0.0) && metallic < 1.0) {
             color += sun_ground_bounce(index, input.worldPosition, geometryNormal)

@@ -541,6 +541,15 @@ gives isotropic scattering. Positive `sun_anisotropy` emphasizes beams when
 looking toward the sun (default 0.55, clamped to −0.9 through 0.9).
 A zero step keeps the original mode. Retune density when switching modes.
 
+With a perspective camera and a positive step, set
+`Skybox.sun_ray_half_resolution` to true to integrate the first sun with a
+single shadow map at half width and half height. This option defaults to
+false. The pass shares the ambient occlusion depth buffer or generates it
+when needed. On lit opaque surfaces the renderer weights four neighbours
+by proximity and depth. If none match, it integrates the original ray at
+that pixel. Other suns keep their usual path. Grain can appear smoother
+and very thin beams may lose some contrast.
+
 ## Surface variation and foliage
 
 `Material.mottling` varies the base colour at three scales in world space.

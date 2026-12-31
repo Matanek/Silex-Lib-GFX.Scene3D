@@ -141,6 +141,21 @@ func vector(value:Math.Vec4) str {
     return bytes
 }
 
+// The volume entry point shares Forward's camera and shadow integration.
+func ray_camera(position:Math.Vec3) str {
+    var bytes = storage(224)
+    write_vec4(C.address_bits(C.mutable_string_pointer(bytes)), 32, Math.Vec4(position,1.0))
+    return bytes
+}
+
+func ray_settings(slot:int, ambient:bool) str {
+    var bytes = storage(32)
+    var enabled = 0.0
+    if ambient { enabled = 1.0 }
+    write_vec4(C.address_bits(C.mutable_string_pointer(bytes)), 0, Math.Vec4(slot as float,enabled,0.0,0.0))
+    return bytes
+}
+
 func material(
     value:Material,
     textures:GFX.Scene3D.Material.MaterialTextures,
@@ -152,7 +167,8 @@ func material(
     camera_position:Math.Vec3,
     reflection:ProbeView? = null,
     probe_mip:int = 0,
-    ssao:bool = false
+    ssao:bool = false,
+    ray_slot:int = -1
 ) str {
     var bytes = storage(224)
     let address = C.address_bits(C.mutable_string_pointer(bytes))
@@ -164,7 +180,7 @@ func material(
     ))
     write_color_vec4(address, 16, value.emission, value.wind_response)
     write_vec4(address, 32, Math.Vec4(camera_position, value.relief))
-    var flags = 0.0
+    var flags = (ray_slot + 1) as float * 128.0
     if double_sided { flags += 1.0 }
     if unlit { flags += 2.0 }
     // Keep in sync with shade_surface in Forward.hlsl. Panels supply slot 1.
