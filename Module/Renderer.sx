@@ -716,7 +716,7 @@ package class Renderer {
             var pass = commands.render(colors,GPU.DepthTarget(texture:depth))
             var lighting = self.lighting_uniform
             var shadows = self.shadow_uniform
-            pass.fragment_uniform(1,lighting,1504)
+            pass.fragment_uniform(1,lighting,1520)
             pass.fragment_uniform(2,tone,32)
             pass.fragment_uniform(3,shadows,3600)
             if let atlas = self.shadow_texture {
@@ -975,7 +975,7 @@ package class Renderer {
             var lighting = self.lighting_uniform
             var shadows = self.shadow_uniform
             var tone_mapping = self.tone_mapping_uniform
-            pass.fragment_uniform(1, lighting, 1504)
+            pass.fragment_uniform(1, lighting, 1520)
             pass.fragment_uniform(2, tone_mapping, 32)
             pass.fragment_uniform(3, shadows, 3600)
             if self.uses_occlusion() {

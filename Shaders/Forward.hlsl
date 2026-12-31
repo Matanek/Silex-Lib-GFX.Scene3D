@@ -55,6 +55,7 @@ cbuffer LightingUniforms : register(b1, space3) {
     float4 environmentHorizonGlowColor;
     float4 environmentHorizonGlow;
     float4 sunVolume;
+    float4 sunGroundAlbedo;
 };
 
 cbuffer ShadowUniforms : register(b3, space3) {
@@ -817,6 +818,38 @@ float3 evaluate_light(
         light.directionIntensity.w * attenuation * visibility;
 }
 
+// Approximate one diffuse bounce from a horizontal plane. Interpolate
+// sun visibility on a world-anchored lattice so camera motion cannot move it.
+float3 sun_ground_bounce(int slot, float3 position, float3 normal) {
+    float radius = sunVolume.w;
+    float height = position.y - sunVolume.z;
+    float incidence = saturate(-normalize(lights[slot].directionIntensity.xyz).y);
+    float facing = saturate(0.5 - 0.5 * normal.y);
+    if (radius <= 0.0 || height < 0.0 || height >= 8.0 * radius ||
+        incidence * facing <= 0.001 || shadowSettings[slot].x < 0.5 ||
+        shadowSlots[slot].y != 1.0) return 0.0;
+
+    int face = (int)shadowSlots[slot].x;
+    float2 footprint = position.xz / radius + normal.xz * (1.0 + min(height / radius, 2.0) * 0.5);
+    float2 blend = smoothstep(0.0, 1.0, frac(footprint));
+    float visibility = 0.0;
+    [unroll]
+    for (int i = 0; i < 4; ++i) {
+        float2 corner = float2(i & 1, i >> 1);
+        float2 xz = (floor(footprint) + corner) * radius;
+        float3 ndc = mul(shadowMatrices[face], float4(xz.x, sunVolume.z, xz.y, 1.0)).xyz;
+        float2 uv = ndc.xy * float2(0.5, -0.5) + 0.5;
+        if (all(saturate(uv) == uv) && ndc.z >= 0.0 && ndc.z <= 1.0) {
+            float2 w = lerp(1.0 - blend, blend, corner);
+            visibility += w.x * w.y * atlas_shadow_compare(uv, shadowAtlasRects[face],
+                shadowSettings[slot].z, ndc.z - shadowSettings[slot].y);
+        }
+    }
+    float falloff = exp2(-height / radius) * (1.0 - smoothstep(6.0, 8.0, height / radius));
+    return lights[slot].colorType.rgb * lights[slot].directionIntensity.w * saturate(sunGroundAlbedo.rgb)
+        * (incidence * visibility * facing * falloff / pbrPi);
+}
+
 // Single scattering along the visible segment. For a single orthographic
 // sun map the ray is affine in atlas space, so project only its endpoints.
 float3 sun_scattering(int slot, float3 position, float3 viewDirection, float2 pixel) {
@@ -1069,6 +1102,10 @@ float4 shade_surface(VertexOutput input, bool frontFace, bool allowClip, bool ss
         if (lightingSettings.y > 0.0 && environmentSunShape.z > 0.5 &&
             lights[index].colorType.w < 0.5 && materialSettings.x < 1.5) {
             color += sun_scattering(index, input.worldPosition, viewDirection, input.position.xy);
+        }
+        if (lights[index].colorType.w < 0.5 && any(sunGroundAlbedo.rgb > 0.0) && metallic < 1.0) {
+            color += sun_ground_bounce(index, input.worldPosition, geometryNormal)
+                * albedo * (1.0 - metallic) * occlusion;
         }
         color += evaluate_light(
             index,

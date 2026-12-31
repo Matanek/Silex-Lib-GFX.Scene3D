@@ -243,7 +243,7 @@ func lighting(frame:@LightingFrame, skybox:Skybox) str {
 }
 
 func refresh_lighting(bytes:&str, frame:@LightingFrame, skybox:Skybox) {
-    ensure_storage(bytes, 1504)
+    ensure_storage(bytes, 1520)
     let address = C.address_bits(C.mutable_string_pointer(bytes))
     write_color(address, 0, frame.ambient())
     write_vec4(address, 16, Math.Vec4(frame.count() as float, skybox.sun_scattering, skybox.wind_phase, skybox.ground_bounce))
@@ -273,7 +273,9 @@ func refresh_lighting(bytes:&str, frame:@LightingFrame, skybox:Skybox) {
         index++
     }
     write_skybox(address, 1312, skybox)
-    write_vec4(address, 1488, Math.Vec4(skybox.sun_ray_step, skybox.sun_anisotropy, 0.0, 0.0))
+    write_vec4(address, 1488, Math.Vec4(skybox.sun_ray_step, skybox.sun_anisotropy,
+        skybox.sun_ground_height, skybox.sun_ground_radius))
+    write_color(address, 1504, skybox.sun_ground_albedo)
 }
 
 func shadows(lighting:@LightingFrame, frame:@ShadowFrame) str {

@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Rebond diffus sur un sol horizontal en fonction des ombres du soleil et de l’occlusion ambiante.
+
 - Ajout d’un pas en unités de monde et d’une diffusion anisotrope pour les rayons solaires à travers les ouvertures.
 
 - Ajout de `ReflectionProbe` pour les reflets locaux sur les matériaux opaques éclairés, avec projection sur boîte et capture HDR en cache.

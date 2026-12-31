@@ -495,6 +495,25 @@ Pour une scène extérieure au sol horizontal, `Skybox.ground_bounce` ajoute
 une approximation chaude du rebond diffus près de Y = 0. Son intensité vaut
 zéro par défaut et décroît de moitié tous les 1,82 mètres environ.
 
+Pour faire varier le rebond selon les zones ensoleillées, laissez
+`ground_bounce` à zéro et réglez `sun_ground_albedo` sur la réflectance
+linéaire du sol. Le noir par défaut désactive ce calcul.
+
+```silex
+let sky = Scene3D.Skybox.procedural(Scene3D.ProceduralSky.afternoon())
+    ..sun_ground_albedo = Color.rgb(0.46,0.35,0.26)
+    ..sun_ground_height = 0.0 ..sun_ground_radius = 1.65
+```
+
+Le moteur suppose un plan horizontal à `sun_ground_height` (Y = 0 par défaut).
+Il interpole quatre lectures de la carte d’ombres orthographique de chaque
+soleil sans cascades. `sun_ground_radius` fixe à la fois le pas de la grille
+en unités de monde et la hauteur à laquelle le rebond diminue de moitié
+(1 par défaut). Une valeur nulle ou négative le désactive. L’occlusion
+ambiante atténue ce rebond diffus sur les surfaces non métalliques.
+Les objets qui masquent le soleil sur le sol participent au calcul.
+Le trajet du sol vers la surface ne fait pas l’objet d’un test de visibilité.
+
 ## Composition HDR
 
 `Scene3D.Plugin(hdr:true)` rend toute la scène 3D dans une cible RGBA16F

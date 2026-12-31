@@ -219,7 +219,7 @@ func create_perforated_roof(world:&ECS.World, meshes:&Scene3D.Meshes) {
     build_roof(world, meshes, 1.0)
 }
 
-func build_roof(world:&ECS.World, meshes:&Scene3D.Meshes, gaps:float) {
+func build_roof(world:&ECS.World, meshes:&Scene3D.Meshes, gaps:float, wall_color:Color = Color.black()) {
     world.spawn(ECS.EntityRecipe()
         ..with(Scene3D.Transform(position:Math.Vec3(0.0, 0.0, 5.0)))
         ..with(Scene3D.Camera(vertical_fov:0.6)))
@@ -227,7 +227,7 @@ func build_roof(world:&ECS.World, meshes:&Scene3D.Meshes, gaps:float) {
     world.spawn(ECS.EntityRecipe()
         ..with(Scene3D.Transform())
         ..with(Scene3D.Mesh(wall, casts_shadows:false))
-        ..with(Scene3D.Material(albedo:Color.black())))
+        ..with(Scene3D.Material(albedo:wall_color)))
     // A roof covers the entire left half of the viewing frustum.
     let roof = meshes.add(Scene3D.Geometry.Cube.make(Math.Vec3(6.0, 0.2, 10.0)))
     world.spawn(ECS.EntityRecipe()
@@ -296,6 +296,44 @@ test "world-space sun rays integrate the illuminated length below a skylight" {
         ..sun_scattering = 0.15 ..sun_ray_step = 0.1 ..sun_anisotropy = 0.0)
     application.add_system(Application.Schedule.startup, create_skylight)
     application.add_after_system(Application.Schedule.render, inspect_skylight)
+    assert(application.run() == 0)
+}
+
+func create_bounce(world:&ECS.World, meshes:&Scene3D.Meshes) {
+    build_roof(world, meshes, 0.0, Color.white())
+}
+
+func inspect_bounce(device:@GPU.Device, surface:@GPU.Surface, renderer:@Renderer,
+    sky:&Scene3D.Skybox, probe:&SunSurfaceProbe, controller:&Application.Controller) {
+    // The vertical wall receives no direct sun. Only the right half sees sunlit ground.
+    let pixels = read_scene(device, surface, renderer)
+    let shaded = pixels[(64 * 128 + 24) * 4 + 1] as int
+    let lit = pixels[(64 * 128 + 104) * 4 + 1] as int
+    let high = pixels[(20 * 128 + 104) * 4 + 1] as int
+    print("Ground bounce shaded=$(shaded), lit=$(lit), high=$(high)")
+    if probe.frame == 0 {
+        assert(lit > shaded + 30 && lit > high + 10)
+        sky.sun_ground_albedo = Color.black()
+    } else {
+        assert(Math.abs(lit - shaded) < 3)
+        controller.stop()
+    }
+    probe.frame++
+}
+
+test "diffuse ground bounce follows sun visibility, fades with height and switches off" {
+    var application = Application()
+    application.add_plugin(WindowPlugin(WindowPlugin.Settings()
+        ..width = 128 ..height = 128 ..hidden = true))
+    application.add_plugin(Rendering.Plugin(Rendering.Plugin.Settings(
+        antialiasing:Rendering.Antialiasing.none, presentation:false)))
+    application.add_plugin(Scene3D.Plugin())
+    application.add_resource(SunSurfaceProbe())
+    application.add_resource(Scene3D.Skybox.procedural(Scene3D.ProceduralSky.afternoon())
+        ..diffuse_intensity = 0.0 ..specular_intensity = 0.0
+        ..sun_ground_height = -0.5 ..sun_ground_radius = 0.75 ..sun_ground_albedo = Color.white())
+    application.add_system(Application.Schedule.startup, create_bounce)
+    application.add_after_system(Application.Schedule.render, inspect_bounce)
     assert(application.run() == 0)
 }
 

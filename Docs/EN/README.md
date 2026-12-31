@@ -556,6 +556,24 @@ For outdoor scenes with a level floor, `Skybox.ground_bounce` approximates
 warm diffuse reflection near Y = 0. Its intensity defaults to zero and falls
 by half every 1.82 world units.
 
+For a bounce that follows sunlit patches, leave `ground_bounce` at zero and
+set `sun_ground_albedo` to the ground's linear reflectance. The default
+black disables this calculation.
+
+```silex
+let sky = Scene3D.Skybox.procedural(Scene3D.ProceduralSky.afternoon())
+    ..sun_ground_albedo = Color.rgb(0.46,0.35,0.26)
+    ..sun_ground_height = 0.0 ..sun_ground_radius = 1.65
+```
+
+The renderer assumes a horizontal plane at `sun_ground_height` (default Y = 0).
+It interpolates four shadow samples per sun with a single orthographic
+shadow map. `sun_ground_radius` controls both the world-space grid spacing
+and the height at which the bounce halves (default 1). A nonpositive radius
+disables the effect. Ambient occlusion attenuates this diffuse bounce on
+nonmetallic surfaces. Objects can block sunlight reaching the ground.
+Visibility from the ground to the receiver is not tested.
+
 ## HDR composition
 
 `Scene3D.Plugin(hdr:true)` renders the 3D scene into an RGBA16F target before
