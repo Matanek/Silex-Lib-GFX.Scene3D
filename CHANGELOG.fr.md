@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Ajout de la reconstruction temporelle HDR, de la résolution adaptative, du préfiltrage GGX et des reflets en espace écran en option.
+
 - Ajout de l’éclairage diffus directionnel précalculé, de l’occlusion par horizons et de la reprojection temporelle des rayons à demi-résolution.
 
 - Ajout de la prépasse de profondeur optionnelle `Scene3D.Plugin(depth_prepass:true)` pour le rendu Forward opaque.

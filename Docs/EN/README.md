@@ -567,13 +567,13 @@ and `layers` counts Y slices. Supply a linear RGBA8 atlas with at least two
 probes on each axis. Stack slices in increasing Y order starting at row zero.
 Each slice contains four adjacent XZ tiles (X columns, Z rows) for the
 constant, X, Y and Z coefficients. Each channel evaluates C + X·Nx + Y·Ny + Z·Nz
- with the geometric normal. Multiply all coefficients by 255, adding
+with the geometric normal. Multiply all coefficients by 255, adding
 128 to signed coefficients after scaling. Set alpha to 255 for valid probes
 and clear all four pixels for excluded probes.
 
 The renderer interpolates valid probes in world space. Adjust `intensity`
 to scale the result. Invalidate affected reflection probes after changing
-the bake. See `FPSControllerTraining/Indirect.sx` for a startup bake.
+the bake. See `FPSControllerTraining/Indirect.sx` for an offline bake.
 
 ## Surface variation and foliage
 
@@ -621,6 +621,30 @@ and MSAA samples. Masked and transparent surfaces keep their usual paths.
 This option defaults to false. Measure its effect on your target camera and
 hardware. Overlapping surfaces may save lighting work at the cost of submitting
 opaque triangles twice.
+
+## Reconstruction and reflections
+
+With `Scene3D.Plugin(hdr:true, temporal_upscaling:true)`, perspective views
+jitter samples over four frames. The renderer reconstructs HDR colour at
+output resolution before tone mapping. Two RGBA16F targets store colour and
+depth at a cost of 16 bytes per output pixel. Reprojection follows camera
+motion, rejects incompatible depth and clamps history to neighbouring
+colours. Resizing or moving at least 0.5 units rejects history. Use this
+mode for opaque output. Half-resolution object motion vectors cover rigid
+opaque meshes that retain the same entity in a single-object batch.
+Instanced groups and deformations use camera motion alone and may leave trails.
+
+The plugin’s `hdr_target_fps` defaults to zero. A positive value adjusts
+internal resolution between 70 and 100% of the HDR cap in steps of 7.5
+percentage points. The one-second loop sample includes CPU work and
+presentation. Disable it for fixed-resolution comparisons.
+
+With `ReflectionProbe(..., ggx:true)`, each capture filters all six faces
+according to roughness. This needs a temporary second cubemap.
+With temporal reconstruction enabled, `Skybox.screen_reflections` also
+searches the previous image for reflections on smooth surfaces. The local
+probe remains visible off screen and on ray misses. All three options
+default to false.
 
 ## HDR composition
 

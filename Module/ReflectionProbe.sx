@@ -16,11 +16,12 @@ public class ReflectionProbe {
     let minimum:Math.Vec3
     let maximum:Math.Vec3
     let resolution:int
+    let ggx:bool
     var intensity:float = 1.0
     private let identity:int
     private var version:int = 1
 
-    init(position:Math.Vec3, minimum:Math.Vec3, maximum:Math.Vec3, resolution:int = 256) {
+    init(position:Math.Vec3, minimum:Math.Vec3, maximum:Math.Vec3, resolution:int = 256, ggx:bool = false) {
         if !inside(position.x,minimum.x,maximum.x) || !inside(position.y,minimum.y,maximum.y) ||
             !inside(position.z,minimum.z,maximum.z) {
             panic("ReflectionProbe requires a capture point inside finite world bounds")
@@ -33,12 +34,13 @@ public class ReflectionProbe {
         self.minimum = minimum
         self.maximum = maximum
         self.resolution = resolution
+        self.ggx = ggx
     }
 
     func invalidate() { self.version++ }
     package func snapshot() Capture {
         return Capture(identity:self.identity,position:self.position,minimum:self.minimum,maximum:self.maximum,
-            resolution:self.resolution,intensity:self.intensity,revision:self.version)
+            resolution:self.resolution,ggx:self.ggx,intensity:self.intensity,revision:self.version)
     }
 }
 
@@ -48,6 +50,7 @@ package struct Capture {
     let minimum:Math.Vec3
     let maximum:Math.Vec3
     let resolution:int
+    let ggx:bool
     let intensity:float
     let revision:int
 

@@ -222,7 +222,10 @@ func material(
             var ao = 0.0
             if ssao { ao = 1.0 }
             write_vec4(address,176,Math.Vec4(probe.position,Math.max(probe.intensity,0.0)))
-            write_vec4(address,192,Math.Vec4(probe.minimum,probe_mip as float))
+            // The sign distinguishes GGX from ordinary colour mipmaps.
+            var last = probe_mip as float
+            if probe.ggx { last = -last }
+            write_vec4(address,192,Math.Vec4(probe.minimum,last))
             write_vec4(address,208,Math.Vec4(probe.maximum,ao))
         }
     }
@@ -261,8 +264,8 @@ func lighting(frame:@LightingFrame, skybox:Skybox) str {
     return bytes
 }
 
-func refresh_lighting(bytes:&str, frame:@LightingFrame, skybox:Skybox) {
-    ensure_storage(bytes, 1552)
+func refresh_lighting(bytes:&str, frame:@LightingFrame, skybox:Skybox, previous:Math.Mat4? = null) {
+    ensure_storage(bytes, 1616)
     let address = C.address_bits(C.mutable_string_pointer(bytes))
     write_color(address, 0, frame.ambient())
     write_vec4(address, 16, Math.Vec4(frame.count() as float, skybox.sun_scattering, skybox.wind_phase, skybox.ground_bounce))
@@ -299,6 +302,10 @@ func refresh_lighting(bytes:&str, frame:@LightingFrame, skybox:Skybox) {
     if let volume = skybox.irradiance {
         origin = Math.Vec4(volume.origin,1.0/volume.spacing)
         grid = Math.Vec4(volume.layers as float,Math.max(0.0,volume.intensity),0.0,0.0)
+    }
+    if let matrix = previous {
+        write_mat4(address,1552,matrix)
+        grid.z = 1.0
     }
     write_vec4(address, 1520, origin)
     write_vec4(address, 1536, grid)

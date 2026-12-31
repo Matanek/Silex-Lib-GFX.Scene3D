@@ -198,6 +198,7 @@ public struct Skybox {
     var haze_density:float = 0.0
     var wind_phase:float = 0.0
     var irradiance:IrradianceVolume? = null
+    var screen_reflections:bool = false
     var ground_bounce:float = 0.0
     var sun_ground_albedo:Color = Color.black()
     var sun_ground_height:float = 0.0

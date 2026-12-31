@@ -42,3 +42,39 @@ float4 fragment_main(VertexOutput input) : SV_Target0 {
     const float3 normal = plane * rsqrt(max(dot(plane, plane), 1e-20));
     return float4(normal, -input.eye.z);
 }
+
+// A rigid batch only supplies its object contribution. Camera reprojection
+// is evaluated at full output resolution during temporal reconstruction.
+cbuffer Motion : register(b2, space1) {
+    float4x4 objectDelta;
+};
+
+struct MovingVertex {
+    float3 eye : TEXCOORD0;
+    float4 delta : TEXCOORD1;
+    float4 position : SV_Position;
+};
+
+MovingVertex moving_vertex(VertexInput input) {
+    VertexOutput geometry = vertex_main(input);
+    MovingVertex output;
+    output.eye = geometry.eye;
+    output.position = geometry.position;
+    output.delta = mul(objectDelta,float4(input.position,1.0));
+    return output;
+}
+
+struct MovingSurface {
+    float4 geometry : SV_Target0;
+    float4 delta : SV_Target1;
+};
+
+MovingSurface moving_fragment(MovingVertex input) {
+    VertexOutput geometry;
+    geometry.eye = input.eye;
+    geometry.position = input.position;
+    MovingSurface output;
+    output.geometry = fragment_main(geometry);
+    output.delta = input.delta;
+    return output;
+}

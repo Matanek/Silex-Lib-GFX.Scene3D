@@ -1,0 +1,73 @@
+use GFX.GPU
+use GFX.Scene3D.Packing
+use STD.Math
+
+// One history pair per renderer, allocated only for a perspective HDR view.
+package class Temporal {
+    private var pipeline:GPU.GraphicsPipeline? = null
+    private var spare:GPU.Texture? = null
+    var last:Math.Mat4 = Math.Mat4.identity()
+    private var eye:Math.Vec3 = Math.Vec3()
+    private var offset:Math.Vec2 = Math.Vec2()
+    private var phase:int = 0
+    var resolved:GPU.Texture? = null
+
+    func can_reuse(position:Math.Vec3) bool {
+        return self.resolved != null && position.subtract(self.eye).length_squared() < 0.25
+    }
+
+    func clear() {
+        self.resolved = null
+        self.spare = null
+        self.phase = 0
+    }
+
+    func jitter(size:Math.Vec2) Math.Vec3 {
+        // Four centred subpixel samples with zero mean.
+        let x = (self.phase * 3 + 1) % 4
+        let y = (self.phase * 2 + self.phase / 2) % 4
+        self.offset = Math.Vec2((x as float-1.5)*0.25/size.x,(y as float-1.5)*0.25/size.y)
+        self.phase = (self.phase+1)%4
+        return Math.Vec3(2.0*self.offset.x,-2.0*self.offset.y,0.0)
+    }
+
+    func resolve(device:@GPU.Device, commands:&GPU.CommandBuffer, scene:@GPU.Texture,
+        positions:@GPU.Texture, motion:@GPU.Texture, linear:@GPU.Sampler, nearest:@GPU.Sampler, output:Math.Vec2,
+        camera:Math.Mat4, projection:Math.Mat4, eye:Math.Vec3) {
+        if self.pipeline == null {
+            let targets:GPU.ColorTargetFormat[] = [GPU.ColorTargetFormat(format:GPU.TextureFormat.rgba16_float)]
+            self.pipeline = device.graphics_pipeline(GPU.ShaderProgram.hlsl(file:"../Shaders/Temporal.hlsl"),
+                GPU.GraphicsPipelineSettings(rasterizer:GPU.RasterizerState(cull:GPU.Cull.none),
+                    color_targets:targets,name:"GFX.Scene3D temporal HDR reconstruction"))
+        }
+        let history = self.resolved
+        self.resolved = self.spare
+        self.spare = history
+        if self.resolved == null {
+            self.resolved = device.texture(GPU.TextureSettings(format:GPU.TextureFormat.rgba16_float,
+                width:output.x as int,height:output.y as int,usage:GPU.TextureUsage(sampled:true,color_target:true),
+                name:"GFX.Scene3D HDR history"))
+        }
+        if let pipeline = self.pipeline {
+            var pass = commands.render(GPU.ColorTarget(texture:self.resolved))
+            pass.bind(pipeline)
+            pass.fragment_sampler(0,scene,linear)
+            pass.fragment_sampler(1,positions,nearest)
+            pass.fragment_sampler(3,motion,nearest)
+            var weight = 0.0
+            if let prior = history {
+                pass.fragment_sampler(2,prior,linear)
+                weight = 0.84*Math.max(0.0,1.0-eye.subtract(self.eye).length()*2.0)
+            } else { pass.fragment_sampler(2,scene,linear) }
+            var parameters = Packing.matrix(self.last.multiply(camera.inverted()))
+            parameters += Packing.vector(Math.Vec4(projection.z.z,projection.w.z,weight,0.0))
+            parameters += Packing.vector(Math.Vec4(self.offset.x,self.offset.y,
+                1.0/(scene.width() as float),1.0/(scene.height() as float)))
+            pass.fragment_uniform(0,parameters,96)
+            pass.draw(3)
+            pass.finish()
+        }
+        self.last = camera
+        self.eye = eye
+    }
+}

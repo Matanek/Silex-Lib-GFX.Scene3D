@@ -1,3 +1,6 @@
+use GFX.Scene3D.Prefilter
+use STD.Time.Clock
+use GFX.Scene3D.Resolution
 use GFX.Scene3D.Lighting.Kind as LightKind
 use GFX.Scene3D.ReflectionProbe.Capture as ProbeView
 use GFX.Assets.Image
@@ -30,6 +33,7 @@ use GFX.Scene3D.Packing
 use GFX.Scene3D.Shadows
 use GFX.Scene3D.Skybox.Skybox
 use GFX.Scene3D.Sprite
+use GFX.Scene3D.Temporal
 use GFX.Scene3D.ToneMapping
 use GFX.Scene3D.Transform
 use STD.Math
@@ -147,6 +151,8 @@ package class Renderer {
     private var ray_pipeline:GPU.GraphicsPipeline? = null
     private var ambient_map:GPU.Texture? = null
     private var occlusion_pipeline:GPU.GraphicsPipeline? = null
+    private var motion:GPU.Texture? = null
+    private var motion_frame:int = 0
     private var positions:GPU.Texture? = null
     private var position_depth:GPU.Texture? = null
     private var position_pipeline:GPU.GraphicsPipeline? = null
@@ -200,6 +206,14 @@ package class Renderer {
     private let depth_prepass:bool
     private var depth_single:GPU.GraphicsPipeline? = null
     private var depth_double:GPU.GraphicsPipeline? = null
+    private let hdr_target_fps:float
+    private var resolution:Resolution = Resolution()
+    private var clock:Clock = Clock()
+    private let temporal_upscaling:bool
+    private var temporal:Temporal = Temporal()
+    private var output_size:Math.Vec2 = Math.Vec2()
+    private var projection:Math.Mat4 = Math.Mat4.identity()
+    private var stable_camera:Math.Mat4 = Math.Mat4.identity()
     private let hdr_requested:bool
     private var hdr_samples:GPU.Samples = GPU.Samples.one
     private var compose:GPU.GraphicsPipeline? = null
@@ -239,7 +253,9 @@ package class Renderer {
     private var sprite_instance_packed:str
 
     init(cache_shadows:bool = false, hdr:bool = false, hdr_samples:GPU.Samples? = null, hdr_max_height:int = 0,
-        depth_prepass:bool = false) {
+        depth_prepass:bool = false, temporal_upscaling:bool = false, hdr_target_fps:float = 0.0) {
+        self.hdr_target_fps = hdr_target_fps
+        self.temporal_upscaling = temporal_upscaling
         self.depth_prepass = depth_prepass
         self.requested_samples = hdr_samples
         self.hdr_max_height = hdr_max_height
@@ -511,6 +527,7 @@ package class Renderer {
         self.draws.append(Draw(
             cache:self.index_of(cache),
             model:parent,
+            entity:entity,
             instance_cache:instance_cache,
             instance_identity:instance_identity,
             instance_revision:instance_revision,
@@ -618,6 +635,7 @@ package class Renderer {
         sort_draws(self.draws)
         sort_sprite_draws(self.sprite_draws)
         self.probe_batches.clear()
+        if self.temporal_upscaling { self.motion_frame++ }
         self.rebuild_batches(device)
         self.refresh_batch_resources(device, catalog, images)
         if let volume = self.skybox.irradiance {
@@ -642,7 +660,11 @@ package class Renderer {
         var shadow_uniform = self.shadow_uniform
         var tone_mapping_uniform = self.tone_mapping_uniform
         var skybox_background_uniform = self.skybox_background_uniform
-        Packing.refresh_lighting(lighting_uniform, self.lighting, self.skybox)
+        var previous:Math.Mat4? = null
+        if self.skybox.screen_reflections && self.temporal.can_reuse(self.camera_position) {
+            previous = self.temporal.last
+        }
+        Packing.refresh_lighting(lighting_uniform, self.lighting, self.skybox, previous)
         Packing.refresh_shadows(shadow_uniform, self.lighting, self.shadows)
         Packing.refresh_tone_mapping(tone_mapping_uniform, self.tone_mapping)
         Packing.refresh_skybox_background(
@@ -669,7 +691,7 @@ package class Renderer {
             self.ray_phase = 0
         }
         self.ray_slot = slot
-        if self.uses_screen_map() { self.render_screen_map(device) }
+        if self.uses_screen_map() || self.reconstructs() { self.render_screen_map(device) }
         if self.compose != null && self.camera_ready && self.viewport.x > 0.0 && self.viewport.y > 0.0 &&
             !(self.occlusion.visualize && self.uses_occlusion()) {
             self.render_hdr(device)
@@ -729,6 +751,9 @@ package class Renderer {
             width:size,height:size,type:GPU.TextureType.cube,layers_or_depth:6,mip_levels:levels,
             usage:usage,name:"GFX.Scene3D reflection cube"))
         self.capture_probe(device,probe,texture)
+        if probe.ggx {
+            if let sampler = self.reflection_sampler { texture = Prefilter.filter(device,texture,sampler) }
+        }
         var entry = ProbeCache(probe,texture,levels-1)
         if slot >= 0 { self.probes[slot] = entry; return slot }
         self.probes.append(entry)
@@ -750,7 +775,7 @@ package class Renderer {
             var lighting = self.lighting_uniform
             var shadows = self.shadow_uniform
             self.bind_irradiance(pass)
-            pass.fragment_uniform(1,lighting,1552)
+            pass.fragment_uniform(1,lighting,1616)
             pass.fragment_uniform(2,tone,32)
             pass.fragment_uniform(3,shadows,3600)
             if let atlas = self.shadow_texture {
@@ -836,8 +861,8 @@ package class Renderer {
                     color_targets:targets, name:"GFX.Scene3D bilateral SSAO"))
         }
         if self.position_pipeline == null {
-            self.position_pipeline = position_pipeline(device, GPU.Cull.back, self.frame_depth_format)
-            self.position_double_sided = position_pipeline(device, GPU.Cull.none, self.frame_depth_format)
+            self.position_pipeline = position_pipeline(device, GPU.Cull.back, self.frame_depth_format,self.temporal_upscaling)
+            self.position_double_sided = position_pipeline(device, GPU.Cull.none, self.frame_depth_format,self.temporal_upscaling)
         }
         let width = (self.viewport.x as int + 1) / 2
         let height = (self.viewport.y as int + 1) / 2
@@ -866,18 +891,30 @@ package class Renderer {
                 format:GPU.TextureFormat.rgba16_float, width:width, height:height,
                 usage:GPU.TextureUsage(sampled:true, color_target:true),
                 name:"GFX.Scene3D SSAO normals and depth"))
+            if self.temporal_upscaling {
+                self.motion = device.texture(GPU.TextureSettings(
+                    format:GPU.TextureFormat.rgba16_float,width:width,height:height,
+                    usage:GPU.TextureUsage(sampled:true,color_target:true),name:"GFX.Scene3D object motion"))
+            }
             self.position_depth = device.texture(GPU.TextureSettings(
                 format:self.frame_depth_format, width:width, height:height,
                 usage:GPU.TextureUsage(depth_stencil_target:true),
                 name:"GFX.Scene3D SSAO depth"))
         }
         var commands = device.commands()
+        commands.begin_debug_group("Scene3D normals and depth")
         var colors:GPU.ColorTarget[] = [GPU.ColorTarget(texture:self.positions, clear:Color.transparent())]
+        if let motion = self.motion { colors.append(GPU.ColorTarget(texture:motion,clear:Color.transparent())) }
         var pass = commands.render(colors, GPU.DepthTarget(texture:self.position_depth))
         var matrix = Packing.matrix(self.view_projection)
         var view = Packing.matrix(self.view_matrix)
         pass.vertex_uniform(0, matrix, 64)
         pass.vertex_uniform(1, view, 64)
+        var stationary = "\0"
+        if self.temporal_upscaling {
+            stationary = Packing.matrix(Math.Mat4.zero())
+            pass.vertex_uniform(2,stationary,64)
+        }
         var index = 0
         while index < self.active_batches {
             var batch = self.batches[index]
@@ -887,13 +924,20 @@ package class Renderer {
                 if batch.settings.double_sided { selected = self.position_double_sided }
                 if let pipeline = selected {
                     pass.bind(pipeline)
-                    self.draw_geometry(pass, index)
+                    if let delta = batch.object_delta {
+                        var movement = Packing.matrix(delta)
+                        pass.vertex_uniform(2,movement,64)
+                        self.draw_geometry(pass,index)
+                        pass.vertex_uniform(2,stationary,64)
+                    } else { self.draw_geometry(pass,index) }
                 }
             }
             index++
         }
         pass.finish()
+        commands.end_debug_group()
         if self.uses_occlusion() {
+            commands.begin_debug_group("Scene3D contact occlusion and filter")
             if let pipeline = self.occlusion_pipeline {
                 if let positions = self.positions {
                     if let nearest = self.nearest_sampler {
@@ -921,8 +965,10 @@ package class Renderer {
                     }
                 }
             }
+            commands.end_debug_group()
         }
         if self.ray_slot >= 0 {
+            commands.begin_debug_group("Scene3D volumetric sunlight")
             if self.ray_pipeline == null {
                 let targets:GPU.ColorTargetFormat[] = [GPU.ColorTargetFormat(format:GPU.TextureFormat.rgba16_float)]
                 self.ray_pipeline = device.graphics_pipeline(
@@ -976,22 +1022,38 @@ package class Renderer {
                 var shadows = self.shadow_uniform
                 screen.vertex_uniform(0,inverse,80)
                 screen.fragment_uniform(0,camera,224)
-                screen.fragment_uniform(1,lighting,1552)
+                screen.fragment_uniform(1,lighting,1616)
                 screen.fragment_uniform(2,settings,32)
                 screen.fragment_uniform(3,shadows,3600)
                 screen.draw(3)
                 screen.finish()
             }
+            commands.end_debug_group()
         }
         commands.submit()
     }
 
+    private func reconstructs() bool {
+        return self.temporal_upscaling && self.compose != null && self.camera_ready &&
+            self.orthographic == 0.0 && self.viewport.x > 0.0 && self.viewport.y > 0.0 &&
+            !(self.occlusion.visualize && self.uses_occlusion())
+    }
+
     func set_viewport(size:Math.Vec2) {
-        self.viewport = size
-        if self.compose != null && self.hdr_max_height > 0 && size.y > self.hdr_max_height as float {
-            let height = self.hdr_max_height as float
-            self.viewport = Math.Vec2(Math.max(1.0, Math.round(size.x * height / size.y)), height)
+        if self.output_size.x != size.x || self.output_size.y != size.y {
+            self.temporal.clear()
+            self.resolution = Resolution()
+            self.clock.reset()
         }
+        self.output_size = size
+        self.viewport = size
+        if self.compose == null || size.x <= 0.0 || size.y <= 0.0 { return }
+        var height = size.y
+        if self.hdr_max_height > 0 { height = Math.min(height,self.hdr_max_height as float) }
+        if self.hdr_target_fps > 0.0 {
+            height = Math.max(1.0,Math.round(height*self.resolution.scale(self.clock.tick(),self.hdr_target_fps)))
+        }
+        self.viewport = Math.Vec2(Math.max(1.0,Math.round(size.x*height/size.y)),height)
     }
 
     func set_tone_mapping(value:ToneMapping) {
@@ -1026,7 +1088,9 @@ package class Renderer {
                 while slot < 4 {
                     var level = slot
                     if self.tone_mapping.bloom <= 0.0 { level = 0 }
-                    pass.fragment_sampler(slot, self.levels[level], sampler)
+                    if slot == 0 && self.temporal.resolved != null {
+                        if let resolved = self.temporal.resolved { pass.fragment_sampler(0,resolved,sampler) }
+                    } else { pass.fragment_sampler(slot, self.levels[level], sampler) }
                     slot++
                 }
                 self.post_parameters(pass, 0.0)
@@ -1040,7 +1104,9 @@ package class Renderer {
     private func post_parameters(pass:@GPU.RenderPass, extract:float) {
         let tone = self.tone_mapping
         var parameters = Packing.vector(Math.Vec4(tone.method.raw_value as float, tone.exposure, tone.white_point, 0.0))
-        parameters += Packing.vector(Math.Vec4(tone.bloom, tone.grading, extract, 0.0))
+        var opaque = 0.0
+        if self.reconstructs() { opaque = 1.0 }
+        parameters += Packing.vector(Math.Vec4(tone.bloom, tone.grading, extract, opaque))
         pass.fragment_uniform(0, parameters, 32)
     }
 
@@ -1072,11 +1138,28 @@ package class Renderer {
             target.store = GPU.Store.resolve
         }
         var commands = device.commands()
+        commands.begin_debug_group("Scene3D HDR forward shading")
         var colors:GPU.ColorTarget[] = [target]
         var pass = commands.render(colors, GPU.DepthTarget(texture:self.hdr_depth))
         self.draw_scene(pass)
         pass.finish()
+        commands.end_debug_group()
+        if self.reconstructs() {
+            commands.begin_debug_group("Scene3D temporal reconstruction")
+            if let positions = self.positions {
+                if let linear = self.linear_clamp_sampler {
+                    if let nearest = self.nearest_sampler {
+                        if let motion = self.motion {
+                            self.temporal.resolve(device,commands,self.levels[0],positions,motion,linear,nearest,
+                                self.output_size,self.stable_camera,self.projection,self.camera_position)
+                        }
+                    }
+                }
+            }
+            commands.end_debug_group()
+        }
         if self.tone_mapping.bloom > 0.0 {
+            commands.begin_debug_group("Scene3D bloom")
             if let pipeline = self.downsample {
                 if let sampler = self.linear_clamp_sampler {
                     var level = 1
@@ -1093,6 +1176,7 @@ package class Renderer {
                     }
                 }
             }
+            commands.end_debug_group()
         }
         commands.submit()
     }
@@ -1133,7 +1217,7 @@ package class Renderer {
             var shadows = self.shadow_uniform
             var tone_mapping = self.tone_mapping_uniform
             self.bind_irradiance(pass)
-            pass.fragment_uniform(1, lighting, 1552)
+            pass.fragment_uniform(1, lighting, 1616)
             pass.fragment_uniform(2, tone_mapping, 32)
             pass.fragment_uniform(3, shadows, 3600)
             if self.uses_screen_map() {
@@ -1174,6 +1258,10 @@ package class Renderer {
             var entry = self.probes[batch.probe_index]
             if let texture = entry.texture {
                 if let sampler = self.reflection_sampler { pass.fragment_sampler(8,texture,sampler) }
+                if let linear = self.linear_clamp_sampler {
+                    if let frame = self.temporal.resolved { pass.fragment_sampler(9,frame,linear) }
+                    elif let fallback = self.white_linear { pass.fragment_sampler(9,fallback,linear) }
+                }
                 if !self.uses_screen_map() {
                     if let white = self.white_linear {
                         if let linear = self.linear_clamp_sampler { pass.fragment_sampler(7,white,linear) }
@@ -1511,6 +1599,21 @@ package class Renderer {
             } else if allocated {
                 batch.models_changed = true
             }
+            if self.temporal_upscaling {
+                // Capture before remember_upload replaces the previous transform.
+                // Match the complete entity and frame, never a recycled batch slot alone.
+                let entity = self.draws[batch.draw_index].entity
+                batch.object_delta = null
+                if entity.is_valid() && batch.source_revision == 0 && batch.models.count() == 1 {
+                    if batch.models_changed && batch.uploaded_models.count() == 1 &&
+                        batch.previous_frame == self.motion_frame-1 && batch.previous_entity.index == entity.index &&
+                        batch.previous_entity.generation == entity.generation {
+                        batch.object_delta = self.temporal.last.multiply(batch.uploaded_models[0].subtract(batch.models[0]))
+                    }
+                    batch.previous_entity = entity
+                    batch.previous_frame = self.motion_frame
+                }
+            }
             if batch.models_changed {
                 if let upload = batch.upload {
                     var bytes = Packing.instances(batch.models)
@@ -1761,6 +1864,7 @@ package class Renderer {
                     let transform = world.get<Transform>(entity)
                     let projection = camera.projection(aspect)
                     self.view_matrix = camera.view(transform)
+                    self.projection = projection
                     self.view_projection = projection.multiply(self.view_matrix)
                     self.orthographic = 0.0
                     if camera.is_orthographic() { self.orthographic = 1.0 }
@@ -1780,6 +1884,11 @@ package class Renderer {
                 }
             }
         }
+        if self.reconstructs() {
+            self.stable_camera = self.view_projection
+            let jitter = Math.Mat4.translation(self.temporal.jitter(self.viewport))
+            self.view_projection = jitter.multiply(self.stable_camera)
+        } else { self.temporal.clear() }
     }
 
     private func ensure_shadow_resources(device:@GPU.Device, size:int) {
@@ -2576,9 +2685,14 @@ local func mesh_attributes() GPU.VertexAttribute[] {
     ]
 }
 
-local func position_pipeline(device:@GPU.Device, cull:GPU.Cull, depth_format:GPU.TextureFormat) GPU.GraphicsPipeline {
-    let targets:GPU.ColorTargetFormat[] = [GPU.ColorTargetFormat(format:GPU.TextureFormat.rgba16_float)]
-    return device.graphics_pipeline(GPU.ShaderProgram.hlsl(file:"../Shaders/Positions.hlsl"),
+local func position_pipeline(device:@GPU.Device, cull:GPU.Cull, depth_format:GPU.TextureFormat, motion:bool) GPU.GraphicsPipeline {
+    var targets:GPU.ColorTargetFormat[] = [GPU.ColorTargetFormat(format:GPU.TextureFormat.rgba16_float)]
+    var shader = GPU.ShaderProgram.hlsl(file:"../Shaders/Positions.hlsl")
+    if motion {
+        targets.append(GPU.ColorTargetFormat(format:GPU.TextureFormat.rgba16_float))
+        shader = GPU.ShaderProgram.hlsl(file:"../Shaders/Positions.hlsl",vertex:"moving_vertex",fragment:"moving_fragment")
+    }
+    return device.graphics_pipeline(shader,
         GPU.GraphicsPipelineSettings(
             vertex_buffers:mesh_buffers(), attributes:mesh_attributes(),
             rasterizer:GPU.RasterizerState(cull:cull),

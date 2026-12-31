@@ -416,6 +416,10 @@ test "scaled HDR with scene MSAA composes onto a single-sample output" {
     check_bloom(Scene3D.Plugin(hdr:true, hdr_samples:GPU.Samples.four, hdr_max_height:96))
 }
 
+test "temporal reconstruction preserves scaled HDR emission and clears bloom" {
+    check_bloom(Scene3D.Plugin(hdr:true, hdr_max_height:96, temporal_upscaling:true))
+}
+
 func inspect_gaps(device:@GPU.Device, surface:@GPU.Surface,
     renderer:@Renderer, controller:&Application.Controller) {
     let pixels = read_scene(device, surface, renderer)

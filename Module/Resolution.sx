@@ -1,0 +1,22 @@
+// Integrate loop intervals over a full second. A slower recovery threshold
+// prevents toggling between adjacent sizes under a steady load.
+package struct Resolution {
+    private var seconds:float = 0.0
+    private var frames:int = 0
+    private var level:int = 0
+
+    func scale(delta:float, target:float) float {
+        if delta > 0.0 && delta < 0.1 && target > 0.0 {
+            self.frames++
+            self.seconds += delta
+            if self.seconds >= 1.0 {
+                let pressure = self.seconds*target/(self.frames as float)
+                if pressure > 0.985 && self.level < 4 { self.level++ }
+                elif pressure < 0.72 && self.level > 0 { self.level-- }
+                self.frames = 0
+                self.seconds = 0.0
+            }
+        }
+        return 1.0 - 0.075 * self.level as float
+    }
+}

@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Added optional temporal HDR reconstruction, adaptive resolution, GGX probe filtering and screen-space reflections.
+
 - Added baked directional diffuse lighting, horizon-based ambient occlusion and temporal reprojection for half-resolution sun rays.
 
 - Added an optional opaque Forward depth prepass with `Scene3D.Plugin(depth_prepass:true)`.

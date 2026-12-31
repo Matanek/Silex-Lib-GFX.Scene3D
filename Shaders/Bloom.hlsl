@@ -92,5 +92,5 @@ float4 compose_main(VertexOutput input) : SV_Target0 {
         scene.rgb += effects.x * (0.25 * narrow.SampleLevel(narrowSampler, uv, 0).rgb +
             0.35 * mediumMap.SampleLevel(mediumSampler, uv, 0).rgb + 0.40 * wide.SampleLevel(wideSampler, uv, 0).rgb);
     }
-    return float4(tone_map(scene.rgb), scene.a);
+    return float4(tone_map(scene.rgb), effects.w > 0.5 ? 1.0 : scene.a);
 }

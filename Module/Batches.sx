@@ -1,3 +1,4 @@
+use GFX.ECS
 use GFX.Scene3D.ReflectionProbe.Capture as ProbeView
 use GFX.GPU
 use GFX.Scene2D.CanvasSurface.CanvasSurface
@@ -38,6 +39,7 @@ package struct DrawSettings {
 }
 
 package struct Draw {
+    let entity:ECS.Entity = ECS.Entity()
     let cache:int
     let model:Math.Mat4
     let instance_cache:int
@@ -100,6 +102,9 @@ package class SpatialChunk {
 }
 
 package class Batch {
+    var previous_entity:ECS.Entity = ECS.Entity()
+    var previous_frame:int = -1
+    var object_delta:Math.Mat4? = null
     var probe_index:int = -1
     var cache:int
     var settings:DrawSettings

@@ -1,0 +1,16 @@
+use GFX.Scene3D.Resolution
+use STD.Math
+
+test "adaptive resolution ignores stalls, holds its dead band and respects both limits" {
+    var control = Resolution()
+    assert(control.scale(0.25,120.0) == 1.0)
+    var i = 0
+    while i < 500 { control.scale(0.016,120.0); i++ }
+    assert(Math.abs(control.scale(0.0,120.0)-0.7) < 0.001)
+    i = 0
+    while i < 500 { control.scale(0.008,120.0); i++ }
+    assert(Math.abs(control.scale(0.0,120.0)-0.7) < 0.001)
+    i = 0
+    while i < 1500 { control.scale(0.004,120.0); i++ }
+    assert(control.scale(0.0,120.0) == 1.0)
+}

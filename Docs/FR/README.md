@@ -515,7 +515,7 @@ avec un biais de 128 après multiplication par 255. Utilisez un alpha de
 
 Le moteur interpole les sondes valides en espace monde. Ajustez `intensity`
 pour régler le gain. Après une modification de la lumière précalculée,
-invalidez les sondes de réflexion concernées. Voir le calcul au démarrage
+invalidez les sondes de réflexion concernées. Voir le précalcul hors ligne
 dans `FPSControllerTraining/Indirect.sx`.
 
 ## Variations de surface et feuillage
@@ -567,6 +567,33 @@ surfaces masquées et transparentes conservent leur traitement habituel.
 Cette option est désactivée par défaut. Mesurez son effet sur la caméra et
 le matériel visés. Elle peut économiser des calculs d’éclairage lorsque les
 surfaces se recouvrent, mais soumet une seconde fois les triangles opaques.
+
+## Reconstruction et reflets
+
+Avec `Scene3D.Plugin(hdr:true, temporal_upscaling:true)`, une caméra perspective
+décale ses échantillons sur quatre images. Le moteur reconstruit les couleurs
+HDR à la résolution de sortie avant le tone mapping. Deux cibles RGBA16F
+conservent la couleur et la profondeur, soit 16 octets par pixel de sortie.
+La reprojection suit la caméra, vérifie la profondeur et limite la couleur
+précédente aux couleurs voisines. Un redimensionnement ou un déplacement
+d’au moins 0,5 unité coupe la réutilisation. Réservez ce mode à une sortie
+opaque. Le moteur calcule les vecteurs de mouvement à demi-résolution pour
+les maillages opaques rigides seuls dans leur lot et dont l’entité reste
+identifiable. Les groupes d’instances et les déformations ne disposent
+que du mouvement de caméra et peuvent laisser des traînées.
+
+Le paramètre `hdr_target_fps` du plugin vaut zéro par défaut. Une valeur
+positive adapte la résolution interne entre 70 et 100 % du plafond HDR,
+par paliers de 7,5 points. La mesure porte sur les intervalles de boucle
+sur une seconde et inclut le CPU et la présentation. Désactivez-la pour
+les comparaisons à résolution fixe.
+
+Avec `ReflectionProbe(..., ggx:true)`, chaque capture filtre les six faces
+selon la rugosité. Le calcul demande une seconde cubemap temporaire.
+Avec la reconstruction temporelle, `Skybox.screen_reflections` cherche aussi
+les reflets des surfaces lisses dans l’image précédente. La sonde locale
+reste visible hors champ ou quand le rayon ne rencontre aucune surface.
+Les trois options sont désactivées par défaut.
 
 ## Composition HDR
 

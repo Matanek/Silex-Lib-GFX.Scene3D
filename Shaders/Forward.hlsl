@@ -58,6 +58,7 @@ cbuffer LightingUniforms : register(b1, space3) {
     float4 sunGroundAlbedo; // RGB reflectance, W world-space ray step limit
     float4 volumeOrigin;
     float4 volumeGrid;
+    float4x4 historyProjection;
 };
 
 cbuffer ShadowUniforms : register(b3, space3) {
@@ -95,6 +96,9 @@ SamplerState ambientSampler : register(s7, space2);
 
 TextureCube<float4> reflectionMap : register(t8, space2);
 SamplerState reflectionSampler : register(s8, space2);
+
+Texture2D<float4> historyMap : register(t9, space2);
+SamplerState historySampler : register(s9, space2);
 
 struct VertexOutput {
     float3 worldPosition : TEXCOORD0;
@@ -276,6 +280,31 @@ float3 environment_radiance(float3 direction, float roughness) {
     return max(lerp(color, averageSky, blur * 0.55), 0.0);
 }
 
+float3 screen_reflection(float3 position, float3 ray, float roughness, float3 fallback) {
+    if (volumeGrid.z < 0.5 || roughness >= 0.46) return fallback;
+    // The previous HDR resolve already contains linear depth. March in world
+    // units and fade to the local probe at the viewport edge and at misses.
+    float4 start = mul(historyProjection,float4(position,1));
+    float4 delta = mul(historyProjection,float4(ray,0));
+    float lastGap = -1.0;
+    [loop] for (int i = 1; i <= 10; ++i) {
+        float distance = 0.12 * i * i;
+        float4 clip = start + delta * distance;
+        if (clip.w <= 0.0) break;
+        float2 uv = clip.xy / clip.w * float2(0.5,-0.5) + 0.5;
+        float2 edge = min(uv,1.0-uv);
+        if (min(edge.x,edge.y) < 0.0) break;
+        float4 sampleValue = historyMap.SampleLevel(historySampler,uv,0);
+        float gap = clip.w - sampleValue.a;
+        if (sampleValue.a > 0.0 && lastGap < 0.0 && gap > 0.0 && gap < 0.16*i && i > 1) {
+            float confidence = saturate(min(edge.x,edge.y)*12.0) * (1.0-smoothstep(0.16,0.46,roughness));
+            return lerp(fallback,sampleValue.rgb,confidence*0.65);
+        }
+        lastGap = gap;
+    }
+    return fallback;
+}
+
 // Intersect the reflected ray with the room, then look back from the
 // capture point to the hit. Cube layer +Z faces world -Z (right-handed view).
 float3 local_specular(float3 position, float3 ray, float roughness, float3 fallback) {
@@ -288,8 +317,12 @@ float3 local_specular(float3 position, float3 ray, float roughness, float3 fallb
     lookup.z = -lookup.z;
     // A rough surface subtends a wider cone. Sample the filtered radiance
     // pyramid at a resolution-independent angular footprint.
-    float lod = max(0.0, probeMinMip.w + log2(max(roughness * roughness * 0.22, 1e-6)));
-    return reflectionMap.SampleLevel(reflectionSampler, lookup, lod).rgb * probeOriginIntensity.w;
+    float threshold = exp2(0.5 * min(-1.0,probeMinMip.w));
+    float lod = probeMinMip.w < 0 ?
+        -probeMinMip.w * sqrt(saturate((roughness-threshold)/(1.0-threshold))) :
+        max(0.0, probeMinMip.w + log2(max(roughness * roughness * 0.22, 1e-6)));
+    float3 room = reflectionMap.SampleLevel(reflectionSampler, lookup, lod).rgb;
+    return screen_reflection(position,ray,roughness,room) * probeOriginIntensity.w;
 }
 
 // Linear filtering combines four neighbours within a slice. Invalid probes

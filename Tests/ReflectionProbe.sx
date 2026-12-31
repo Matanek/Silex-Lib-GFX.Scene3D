@@ -35,11 +35,12 @@ func read_scene(device:@GPU.Device, surface:@GPU.Surface, renderer:@Renderer) ui
 
 class Fixture {
     var frame:int = 0
+    var ggx:bool = false
 }
 
-func setup(world:&ECS.World, meshes:&Scene3D.Meshes) {
+func setup(world:&ECS.World, meshes:&Scene3D.Meshes, fixture:@Fixture) {
     var probe:Scene3D.ReflectionProbe = Scene3D.ReflectionProbe(position:Math.Vec3(0.0,1.0,0.0),
-        minimum:Math.Vec3(-4.0,-0.5,-4.0),maximum:Math.Vec3(4.0,4.0,4.0),resolution:64)
+        minimum:Math.Vec3(-4.0,-0.5,-4.0),maximum:Math.Vec3(4.0,4.0,4.0),resolution:64,ggx:fixture.ggx)
     world.spawn(ECS.EntityRecipe()
         ..with(Scene3D.Transform(position:Math.Vec3(0.0,2.0,0.0),
             rotation:Math.Quat.angle_axis(-Math.half_pi(),Math.Vec3.right())))
@@ -90,13 +91,16 @@ func inspect(world:&ECS.World, device:@GPU.Device, surface:@GPU.Surface, rendere
     fixture.frame++
 }
 
-test "a cached local reflection follows the camera and refreshes on invalidation" {
+test "a cached local reflection follows the camera and refreshes on invalidation" { check_probe(false) }
+test "GGX filtering preserves the mirror direction and refreshes after invalidation" { check_probe(true) }
+
+func check_probe(ggx:bool) {
     var application = Application()
     application.add_plugin(WindowPlugin(WindowPlugin.Settings()..width = 128 ..height = 128 ..hidden = true))
     application.add_plugin(Rendering.Plugin(Rendering.Plugin.Settings(
         antialiasing:Rendering.Antialiasing.none,presentation:false)))
     application.add_plugin(Scene3D.Plugin())
-    application.add_resource(Fixture())
+    application.add_resource(Fixture()..ggx = ggx)
     application.add_system(Application.Schedule.startup,setup)
     application.add_after_system(Application.Schedule.render,inspect)
     assert(application.run() == 0)
@@ -121,4 +125,71 @@ test "the six cube views preserve projected axes and probe revisions" {
     assert(source.matches(probe.snapshot()))
     probe.invalidate()
     assert(!source.matches(probe.snapshot()))
+}
+
+// Turn on a panel only after capturing the room. Only SSR can reflect the change.
+func create_screen_room(world:&ECS.World, meshes:&Scene3D.Meshes) {
+    var probe = Scene3D.ReflectionProbe(position:Math.Vec3(0.0,2.0,0.0),
+        minimum:Math.Vec3(-8.0,-0.5,-8.0),maximum:Math.Vec3(8.0,6.0,8.0),resolution:32)
+    world.spawn(ECS.EntityRecipe()
+        ..with(Scene3D.Transform(position:Math.Vec3(0.0,2.0,5.0)))
+        ..with(Scene3D.Camera(vertical_fov:Math.half_pi())))
+    world.spawn(ECS.EntityRecipe()..with(Scene3D.AmbientLight(intensity:0.0)))
+    let box = meshes.add(Scene3D.Geometry.Cube.make())
+    world.spawn(ECS.EntityRecipe()
+        ..with(Scene3D.Transform(position:Math.Vec3(0.0,-0.25,0.0),scale:Math.Vec3(16.0,0.5,16.0)))
+        ..with(Scene3D.Mesh(box))..with(Scene3D.Material(metallic:1.0,roughness:0.1))
+        ..with(Scene3D.MaterialSettings(reflection_probe:probe)))
+    world.spawn(ECS.EntityRecipe()
+        ..with(Scene3D.Transform(position:Math.Vec3(0.0,1.3,-1.1),scale:Math.Vec3(2.0,1.3,0.1)))
+        ..with(Scene3D.Mesh(box))
+        ..with(Scene3D.Material(emission:Color.white(),emission_intensity:0.0)))
+}
+
+func inspect_screen_room(world:&ECS.World, device:@GPU.Device, surface:@GPU.Surface,
+    renderer:@Renderer, sky:&Scene3D.Skybox, fixture:&Fixture, controller:&Application.Controller) {
+    let pixels = read_scene(device,surface,renderer)
+    var peak = 0
+    var y = 93
+    while y < 104 {
+        let green = pixels[(y*128+64)*4+1] as int
+        if green > peak { peak = green }
+        y++
+    }
+    print("Screen reflection frame $(fixture.frame) peak=$(peak)")
+    if fixture.frame == 0 {
+        assert(peak < 10)
+        for entity in world.entities() {
+            if world.has<Scene3D.Material>(entity) && !world.has<Scene3D.MaterialSettings>(entity) {
+                world.update<Scene3D.Material>(entity, func(m:&Scene3D.Material) { m.emission_intensity = 3.0 })
+            }
+        }
+    } elif fixture.frame == 2 {
+        // Exercise the previous single-object transform as the panel moves.
+        for entity in world.entities() {
+            if world.has<Scene3D.Material>(entity) && !world.has<Scene3D.MaterialSettings>(entity) {
+                world.update<Scene3D.Transform>(entity, func(t:&Scene3D.Transform) { t.position.x += 0.25 })
+            }
+        }
+    } elif fixture.frame == 4 {
+        assert(peak > 100)
+        sky.screen_reflections = false
+    } elif fixture.frame == 5 {
+        assert(peak < 10)
+        controller.stop()
+    }
+    fixture.frame++
+}
+
+test "screen reflections pick up a newly lit panel missing from the cached cube" {
+    var application = Application()
+    application.add_plugin(WindowPlugin(WindowPlugin.Settings()..width = 128 ..height = 128 ..hidden = true))
+    application.add_plugin(Rendering.Plugin(Rendering.Plugin.Settings(
+        antialiasing:Rendering.Antialiasing.none,presentation:false)))
+    application.add_plugin(Scene3D.Plugin(hdr:true,temporal_upscaling:true))
+    application.add_resource(Scene3D.Skybox.none()..screen_reflections = true)
+    application.add_resource(Fixture())
+    application.add_system(Application.Schedule.startup,create_screen_room)
+    application.add_after_system(Application.Schedule.render,inspect_screen_room)
+    assert(application.run() == 0)
 }
