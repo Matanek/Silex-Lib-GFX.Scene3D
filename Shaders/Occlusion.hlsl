@@ -64,7 +64,11 @@ float2 fragment_main(VertexOutput input) : SV_Target0 {
                 float horizon = cos(limit);
                 [unroll] for (int j = 0; j < 3; ++j) {
                     float t = (j + 0.55 + noise * 0.45) / 3.0;
-                    float2 offset = round(dir * side * max(1.0, pixels * t * t));
+                    // Keep the first tap close to the receiver even when a large
+                    // projected radius would skip over millimetre-scale joints.
+                    float reach = pixels * t * t;
+                    if (j == 0) reach = min(reach, 1.0 + noise);
+                    float2 offset = round(dir * side * max(1.0, reach));
                     float2 coord = uv + offset / extent;
                     float z = sourceMap.SampleLevel(sourceSampler, coord, 0).w;
                     float2 xy = ortho ? offset * units : offset * units * z + ray * (z-center.w);

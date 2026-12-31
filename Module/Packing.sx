@@ -142,9 +142,11 @@ func vector(value:Math.Vec4) str {
 }
 
 // The volume entry point shares Forward's camera and shadow integration.
-func ray_camera(position:Math.Vec3, previous:Math.Mat4) str {
-    var bytes = storage(224)
+func ray_camera(position:Math.Vec3, previous:Math.Mat4, toward_sun:Math.Vec4, focal:float) str {
+    var bytes = storage(240)
     let address = C.address_bits(C.mutable_string_pointer(bytes))
+    write_vec4(address, 0, toward_sun)
+    write_vec4(address, 16, Math.Vec4(focal,0.0,0.0,0.0))
     write_vec4(address, 32, Math.Vec4(position,1.0))
     // The ray entry point has no material UV transforms.
     write_mat4(address, 64, previous)

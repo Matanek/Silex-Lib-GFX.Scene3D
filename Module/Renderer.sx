@@ -1010,7 +1010,10 @@ package class Renderer {
                     }
                 }
                 var inverse = Packing.instance_draw(self.view_projection.inverted(), Color.white())
-                var camera = Packing.ray_camera(self.camera_position,self.previous_projection)
+                let light = self.lighting.all()[self.ray_slot]
+                let toward = self.view_matrix.multiply(Math.Vec4(light.direction.negated(),0.0))
+                var camera = Packing.ray_camera(self.camera_position,self.previous_projection,
+                    Math.Vec4(toward.x,toward.y,toward.z,self.skybox.sun_contact_distance),self.focal_pixels*0.5)
                 var lighting = self.lighting_uniform
                 var settings = Packing.ray_settings(self.ray_slot,self.uses_occlusion(),weight,
                     self.ray_phase as float * 0.61803399)
@@ -1021,7 +1024,7 @@ package class Renderer {
                 }
                 var shadows = self.shadow_uniform
                 screen.vertex_uniform(0,inverse,80)
-                screen.fragment_uniform(0,camera,224)
+                screen.fragment_uniform(0,camera,240)
                 screen.fragment_uniform(1,lighting,1616)
                 screen.fragment_uniform(2,settings,32)
                 screen.fragment_uniform(3,shadows,3600)

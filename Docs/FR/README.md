@@ -489,6 +489,13 @@ Si aucun ne convient, le moteur recalcule le rayon au pixel courant. Les
 autres soleils gardent leur calcul habituel. Le grain peut paraître plus doux
 et les faisceaux très fins perdre un peu de contraste.
 
+Avec ces rayons à demi-résolution, `Skybox.sun_contact_distance` fixe
+la portée des ombres de contact en unités de la scène. Zéro les désactive
+par défaut. Cinq échantillons de profondeur suivent la direction du soleil.
+Seule sa lumière directe est atténuée. Les objets hors champ ne participent
+pas. Tout obstacle visible dans le tampon de profondeur peut contribuer,
+même si sa projection dans la carte d’ombre est désactivée.
+
 Activez `Skybox.sun_ray_temporal` avec les rayons à demi-résolution pour
 décaler les échantillons entre images. Une seconde cible RGBA16F conserve
 la profondeur et la diffusion précédentes. La reprojection rejette les points

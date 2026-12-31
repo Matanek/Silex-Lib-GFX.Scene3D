@@ -999,12 +999,45 @@ RayVertex ray_vertex(uint id : SV_VertexID) {
     return output;
 }
 
+// Short sun ray in eye space. Reject taps on the receiver plane and
+// large depth gaps that could be unrelated foreground silhouettes.
+float sun_contact(float4 surface, float2 pixel, float2 extent) {
+    float3 light = materialSurface.xyz;
+    float reach = materialSurface.w;
+    float2 focal = materialEmission.x * float2(1,-1);
+    float2 slope = (pixel - 0.5 * extent) / focal;
+    float3 normal = dot(surface.xyz, float3(-slope,1)) < 0 ? -surface.xyz : surface.xyz;
+    float facing = dot(normal, light);
+    if (facing <= 0.0) return 0.0;
+    float bias = max(0.002, 0.0012 * surface.w);
+    float2 travel = (light.xy + slope * light.z) * focal;
+    float shadow = 0.0;
+    [unroll] for (int i = 1; i < 6; ++i) {
+        float t = i / 6.0;
+        float distance = reach * t * t;
+        float depth = surface.w - light.z * distance;
+        float2 offset = round(travel * distance / max(depth,0.001));
+        float2 uv = (pixel + offset) / extent;
+        float z = albedoMap.SampleLevel(albedoSampler,uv,0).w;
+        float gap = depth - z;
+        float3 delta = float3(offset * z / focal + slope * (z-surface.w),surface.w-z);
+        float thickness = reach * 0.45;
+        if (depth > 0 && z > 0 && all(uv >= 0) && all(uv < 1) &&
+            gap > bias && dot(normal,delta) > bias && dot(offset,offset) > 0) {
+            float coverage = 1.0 - smoothstep(thickness * 0.5, thickness, gap);
+            shadow = max(shadow, coverage * (1.0 - t*t));
+        }
+    }
+    return shadow * smoothstep(0.0,0.22,facing) * 0.7;
+}
+
 // Reuse forward bindings t1 (positions), t2 (filtered AO), b2 (slot, AO enabled).
 float4 ray_main(RayVertex input) : SV_Target0 {
     uint w, h;
     albedoMap.GetDimensions(w, h);
     float2 uv = input.position.xy / float2(w, h);
-    float depth = albedoMap.SampleLevel(albedoSampler, uv, 0).w;
+    float4 surface = albedoMap.SampleLevel(albedoSampler, uv, 0);
+    float depth = surface.w;
     if (depth <= 0.0) return 0.0;
     float ao = toneMappingSettings.y > 0.5 ? normalMap.SampleLevel(normalSampler, uv, 0).r : 0.0;
     float3 ray = input.world.xyz - cameraPosition.xyz * input.world.w;
@@ -1022,29 +1055,32 @@ float4 ray_main(RayVertex input) : SV_Target0 {
             scattering = lerp(scattering, old.y, valid * toneMappingSettings.z);
         }
     }
-    return float4(ao, depth, scattering, 0.0);
+    float contact = 0.0;
+    [branch] if (materialSurface.w > 0.0)
+        contact = sun_contact(surface,input.position.xy,float2(w,h));
+    return float4(ao, depth, scattering, contact);
 }
 
 // A bilinear footprint with independent depth rejection per tap. Leave
 // subpixel foreground geometry to the exact integrator if no tap survives.
-float reconstruct_rays(VertexOutput input) {
+float2 reconstruct_rays(VertexOutput input) {
     uint w, h;
     ambientMap.GetDimensions(w, h);
     float depth = input.screen.z;
     float2 extent = float2(w, h);
     float2 pixel = input.screen.xy / depth * extent - 0.5;
     float2 f = frac(pixel);
-    float2 sum = 0.0;
+    float3 sum = 0.0;
     [unroll] for (int i = 0; i < 4; ++i) {
         float2 offset = float2(i & 1, i >> 1);
         float2 uv = (floor(pixel) + offset + 0.5) / extent;
-        float2 tap = ambientMap.SampleLevel(ambientSampler, uv, 0).gb;
+        float3 tap = ambientMap.SampleLevel(ambientSampler, uv, 0).gba;
         float2 spatial = lerp(1.0 - f, f, offset);
         float match = saturate(1.0 - abs(tap.x - depth) / max(depth * 0.025, 0.01));
         float weight = tap.x > 0.0 ? spatial.x * spatial.y * match : 0.0;
-        sum += float2(tap.y, 1.0) * weight;
+        sum += float3(tap.yz, 1.0) * weight;
     }
-    return sum.y > 0.001 ? sum.x / sum.y : -1.0;
+    return sum.z > 0.001 ? sum.xy / sum.z : float2(-1.0,0.0);
 }
 
 float3 tone_map(float3 color) {
@@ -1267,10 +1303,15 @@ float4 shade_surface(VertexOutput input, bool frontFace, bool allowClip, bool ss
     while (mask != 0u) {
         const int index = firstbitlow(mask);
         mask &= mask - 1u;
+        float contact = 0.0;
         if (lightingSettings.y > 0.0 && environmentSunShape.z > 0.5 &&
             lights[index].colorType.w < 0.5 && materialSettings.x < 1.5) {
             float amount = -1.0;
-            if (ssao && (flags >> 7) == uint(index + 1)) amount = reconstruct_rays(input);
+            if (ssao && (flags >> 7) == uint(index + 1)) {
+                float2 rays = reconstruct_rays(input);
+                amount = rays.x;
+                contact = rays.y;
+            }
             [branch] if (amount < 0.0)
                 amount = sun_scattering(index, input.worldPosition, viewDirection, input.position.xy, 0.0);
             color += lights[index].colorType.rgb * lights[index].directionIntensity.w * amount;
@@ -1279,7 +1320,7 @@ float4 shade_surface(VertexOutput input, bool frontFace, bool allowClip, bool ss
             color += sun_ground_bounce(index, input.worldPosition, geometryNormal)
                 * albedo * (1.0 - metallic) * occlusion;
         }
-        color += evaluate_light(
+        color += (1.0 - contact) * evaluate_light(
             index,
             lights[index],
             input.worldPosition,

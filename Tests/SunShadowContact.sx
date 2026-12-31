@@ -577,3 +577,60 @@ test "HDR sharpening lifts a dim edge without a halo on black" {
     application.add_after_system(Application.Schedule.render,inspect_detail)
     assert(application.run() == 0)
 }
+
+// A small blocker contributes depth but is absent from the sun atlas.
+// Its screen-space contact should only darken the downstream floor.
+func contact_patch(world:&ECS.World, meshes:&Scene3D.Meshes) {
+    world.spawn(ECS.EntityRecipe()
+        ..with(Scene3D.Transform(position:Math.Vec3(0.0,3.0,0.0),
+            rotation:Math.Quat.angle_axis(-Math.half_pi(),Math.Vec3.right())))
+        ..with(Scene3D.Camera(vertical_fov:1.176)))
+    let box = meshes.add(Scene3D.Geometry.Cube.make())
+    world.spawn(ECS.EntityRecipe()
+        ..with(Scene3D.Transform(position:Math.Vec3(0.0,-0.5,0.0),scale:Math.Vec3(6.0,1.0,6.0)))
+        ..with(Scene3D.Mesh(box))..with(Scene3D.Material()))
+    world.spawn(ECS.EntityRecipe()
+        ..with(Scene3D.Transform(position:Math.Vec3(0.0,0.06,0.0),scale:Math.Vec3(1.0,0.12,1.0)))
+        ..with(Scene3D.Mesh(box,casts_shadows:false))..with(Scene3D.Material()))
+    world.spawn(ECS.EntityRecipe()..with(Scene3D.SunLight(direction:Math.Vec3(1.0,-0.45,0.0),
+        intensity:3.0)..shadow_follows_camera = false))
+}
+
+func inspect_patch(device:@GPU.Device, surface:@GPU.Surface, renderer:@Renderer,
+    sky:&Scene3D.Skybox, probe:&SunSurfaceProbe, controller:&Application.Controller) {
+    let pixels = read_scene(device,surface,renderer)
+    let edge = (64*128+83)*4
+    let opposite = (64*128+44)*4
+    let open = (64*128+111)*4
+    if probe.frame == 0 {
+        probe.reference = pixels
+        sky.sun_contact_distance = 0.55
+    } else {
+        let difference = (probe.reference[edge] as int)-(pixels[edge] as int)
+        print("Sun contact change $(difference)")
+        assert(pixels[open] == probe.reference[open] && pixels[opposite] == probe.reference[opposite])
+        if probe.frame == 1 {
+            assert(difference > 5)
+            sky.sun_contact_distance = 0.0
+        } else {
+            assert(difference == 0)
+            controller.stop()
+        }
+    }
+    probe.frame++
+}
+
+test "screen sun contact shades the downstream edge and clears on disable" {
+    var application = Application()
+    application.add_plugin(WindowPlugin(WindowPlugin.Settings()..width = 128 ..height = 128 ..hidden = true))
+    application.add_plugin(Rendering.Plugin(Rendering.Plugin.Settings(
+        antialiasing:Rendering.Antialiasing.none,presentation:false)))
+    application.add_resource(Scene3D.Skybox.procedural(Scene3D.ProceduralSky.afternoon())
+        ..diffuse_intensity = 0.0 ..specular_intensity = 0.0
+        ..sun_scattering = 0.001 ..sun_ray_step = 0.2 ..sun_ray_half_resolution = true)
+    application.add_plugin(Scene3D.Plugin())
+    application.add_resource(SunSurfaceProbe())
+    application.add_system(Application.Schedule.startup,contact_patch)
+    application.add_after_system(Application.Schedule.render,inspect_patch)
+    assert(application.run() == 0)
+}

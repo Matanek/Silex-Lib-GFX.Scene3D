@@ -550,6 +550,12 @@ by proximity and depth. If none match, it integrates the original ray at
 that pixel. Other suns keep their usual path. Grain can appear smoother
 and very thin beams may lose some contrast.
 
+With half-resolution rays enabled, `Skybox.sun_contact_distance` sets
+the contact shadow reach in scene units. Zero disables it by default.
+Five depth samples follow the direction to the sun. They attenuate only
+its direct light. Offscreen objects cannot contribute. Any visible surface
+in the depth buffer can contribute even when excluded from the shadow map.
+
 Enable `Skybox.sun_ray_temporal` with half-resolution rays to shift samples
 between frames. A second RGBA16F target stores previous depth and scattering.
 Reprojection rejects off-screen samples and incompatible depths. Moving
