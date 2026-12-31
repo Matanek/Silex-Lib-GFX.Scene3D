@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Reprojection des rayons solaires avec contrôle de profondeur par voisin et plafond optionnel `Skybox.sun_ray_temporal_steps`.
+
 - Ajout de la reconstruction temporelle HDR, de la résolution adaptative, du préfiltrage GGX et des reflets en espace écran en option.
 
 - Ajout de l’éclairage diffus directionnel précalculé, de l’occlusion par horizons et de la reprojection temporelle des rayons à demi-résolution.

@@ -210,6 +210,8 @@ public struct Skybox {
     var sun_ray_half_resolution:bool = false
     var sun_contact_distance:float = 0.0
     var sun_ray_temporal:bool = false
+    // Zero retains the full per-ray budget even when history is reliable.
+    var sun_ray_temporal_steps:int = 0
 
     module init() {
         self.source = Source.none

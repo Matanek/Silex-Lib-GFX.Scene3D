@@ -502,6 +502,19 @@ la profondeur et la diffusion précédentes. La reprojection rejette les points
 hors champ et les profondeurs incompatibles. Un déplacement de 0,5 unité
 ou plus coupe l’historique. Cette option vise les décors à soleil fixe.
 
+Chaque voisin de la projection précédente est vérifié séparément avant
+interpolation. Un changement de densité, d’anisotropie, de pas ou de budget
+réinitialise l’accumulation. Un changement de direction solaire d’au moins
+0,001 en distance entre les deux vecteurs annule le poids de l’historique.
+
+`Skybox.sun_ray_temporal_steps` limite le nombre de nouveaux échantillons
+lorsque le poids de l’historique atteint 0,6. La valeur par défaut de zéro
+conserve le budget habituel. Avec `sun_ray_max_steps = 24` et un plafond
+temporel de 12, les zones stables prennent au plus 12 échantillons sur tout
+le trajet. Les zones découvertes en prennent jusqu’à 24. Réduire ce plafond
+peut augmenter le grain et les fluctuations à travers les petites ouvertures.
+Les ombres mobiles à profondeur constante peuvent persister brièvement.
+
 `AmbientOcclusion.horizons` remplace la spirale SSAO par deux coupes
 orthogonales de six échantillons. Le calcul intègre le cosinus entre les
 horizons visibles et conserve le filtre bilatéral. Les deux options sont

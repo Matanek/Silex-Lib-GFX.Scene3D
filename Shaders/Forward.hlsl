@@ -945,7 +945,7 @@ float3 sun_ground_bounce(int slot, float3 position, float3 normal) {
 
 // Single scattering along the visible segment. For a single orthographic
 // sun map the ray is affine in atlas space, so project only its endpoints.
-float sun_scattering(int slot, float3 position, float3 viewDirection, float2 pixel, float jitter) {
+float sun_scattering(int slot, float3 position, float3 viewDirection, float2 pixel, float jitter, float budget) {
     if (shadowSettings[slot].x < 0.5 || shadowSlots[slot].y != 1.0) return 0.0;
     int face = (int)shadowSlots[slot].x;
     float3 start = mul(shadowMatrices[face], float4(cameraPosition.xyz, 1.0)).xyz;
@@ -962,7 +962,7 @@ float sun_scattering(int slot, float3 position, float3 viewDirection, float2 pix
     if (sunVolume.x > 0.0) {
         // Stratify the visible segment in world units. A fixed interleaved
         // gradient breaks up bands from repeated skylight bars without flicker.
-        steps = (int)clamp(ceil(rayLength / sunVolume.x), 1.0, sunGroundAlbedo.w);
+        steps = (int)clamp(ceil(rayLength / sunVolume.x), 1.0, budget);
         offset = frac(jitter + 52.9829189 * frac(dot(floor(pixel), float2(0.06711056, 0.00583715))));
         transmission = exp(-depth / float(steps));
         weight = 1.0 - transmission;
@@ -1042,19 +1042,42 @@ float4 ray_main(RayVertex input) : SV_Target0 {
     float ao = toneMappingSettings.y > 0.5 ? normalMap.SampleLevel(normalSampler, uv, 0).r : 0.0;
     float3 ray = input.world.xyz - cameraPosition.xyz * input.world.w;
     float3 world = cameraPosition.xyz + depth * ray;
-    float scattering = sun_scattering((int)toneMappingSettings.x,
-        world, -normalize(ray), input.position.xy, toneMappingSettings.w);
+    float historyWeight = 0.0;
+    float priorScattering = 0.0;
     if (toneMappingSettings.z > 0.0) {
         // Previous view-projection columns occupy the unused material transforms.
         float4 clip = albedoTransform * world.x + normalTransform * world.y +
             metallicRoughnessTransform * world.z + occlusionTransform;
         float2 prior = clip.xy / max(clip.w, 1e-5) * float2(0.5,-0.5) + 0.5;
         if (clip.w > 0.0 && all(prior >= 0.0) && all(prior < 1.0)) {
-            float2 old = metallicRoughnessMap.SampleLevel(metallicRoughnessSampler, prior, 0).gb;
-            float valid = saturate(1.0 - abs(old.x - clip.w) / max(0.025, clip.w * 0.012));
-            scattering = lerp(scattering, old.y, valid * toneMappingSettings.z);
+            // Reject each depth separately before interpolating. A thin foreground
+            // object must not pull light across a newly exposed silhouette.
+            float2 extent = float2(w, h);
+            float2 p = prior * extent - 0.5;
+            float2 f = frac(p);
+            float support = 0.0;
+            [unroll] for (int i = 0; i < 4; ++i) {
+                float2 corner = float2(i & 1, i >> 1);
+                float2 coord = (floor(p) + corner + 0.5) / extent;
+                float2 old = metallicRoughnessMap.SampleLevel(metallicRoughnessSampler, coord, 0).gb;
+                float2 spatial = lerp(1.0 - f, f, corner);
+                float valid = saturate(1.0 - abs(old.x - clip.w) / max(0.025, clip.w * 0.012));
+                float weight = old.x > 0.0 ? spatial.x * spatial.y * valid : 0.0;
+                priorScattering += old.y * weight;
+                support += weight;
+            }
+            priorScattering /= max(support, 1e-5);
+            historyWeight = toneMappingSettings.z * saturate(support * 1.1);
         }
     }
+    // Spend fewer samples only where history covers most of the footprint.
+    // Keep the entire camera-to-surface segment and its optical thickness.
+    float budget = sunGroundAlbedo.w;
+    if (historyWeight >= 0.6 && toneMappingComparison.x > 0.0)
+        budget = min(budget, toneMappingComparison.x);
+    float scattering = sun_scattering((int)toneMappingSettings.x, world, -normalize(ray),
+        input.position.xy, historyWeight > 0.0 ? toneMappingSettings.w : 0.0, budget);
+    scattering = lerp(scattering, priorScattering, historyWeight);
     float contact = 0.0;
     [branch] if (materialSurface.w > 0.0)
         contact = sun_contact(surface,input.position.xy,float2(w,h));
@@ -1313,7 +1336,7 @@ float4 shade_surface(VertexOutput input, bool frontFace, bool allowClip, bool ss
                 contact = rays.y;
             }
             [branch] if (amount < 0.0)
-                amount = sun_scattering(index, input.worldPosition, viewDirection, input.position.xy, 0.0);
+                amount = sun_scattering(index, input.worldPosition, viewDirection, input.position.xy, 0.0, sunGroundAlbedo.w);
             color += lights[index].colorType.rgb * lights[index].directionIntensity.w * amount;
         }
         if (lights[index].colorType.w < 0.5 && any(sunGroundAlbedo.rgb > 0.0) && metallic < 1.0) {

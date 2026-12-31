@@ -291,9 +291,19 @@ func inspect_skylight(device:@GPU.Device, surface:@GPU.Surface,
     let wire = pixels[(64 * 128 + 110) * 4] as int
     let adjacent = pixels[(64 * 128 + 111) * 4] as int
     print("Volume covered=$(covered), partial=$(partial), open=$(open), wire=$(wire), adjacent=$(adjacent)")
+    if probe.frame == 5 {
+        // Changing density must drop the strong scattering accumulated above.
+        assert(open < covered + 8)
+        controller.stop()
+        return
+    }
     assert(wire > covered + 5 && adjacent > wire + 25)
     assert(partial > covered + 10 && open > partial + 10)
-    if sky.sun_ray_temporal && probe.frame < 4 { probe.frame++; return }
+    if sky.sun_ray_temporal {
+        if probe.frame == 4 { sky.sun_scattering = 0.0001 }
+        probe.frame++
+        return
+    }
     controller.stop()
 }
 
@@ -322,7 +332,7 @@ func check_skylight(limit:int, reduced:bool = false, temporal:bool = false) {
     application.add_plugin(Scene3D.Plugin())
     application.add_resource(Scene3D.Skybox.procedural(Scene3D.ProceduralSky.afternoon())
         ..sun_scattering = 0.15 ..sun_ray_step = 0.1 ..sun_anisotropy = 0.0 ..sun_ray_max_steps = limit
-        ..sun_ray_half_resolution = reduced ..sun_ray_temporal = temporal)
+        ..sun_ray_half_resolution = reduced ..sun_ray_temporal = temporal ..sun_ray_temporal_steps = 8)
     application.add_resource(SunSurfaceProbe())
     application.add_system(Application.Schedule.startup, create_skylight)
     application.add_after_system(Application.Schedule.render, inspect_skylight)

@@ -147,6 +147,7 @@ package class Renderer {
     private var previous_rays:GPU.Texture? = null
     private var previous_projection:Math.Mat4 = Math.Mat4.identity()
     private var previous_eye:Math.Vec3 = Math.Vec3()
+    private var previous_sun:Math.Vec3 = Math.Vec3()
     private var ray_phase:int = 0
     private var ray_pipeline:GPU.GraphicsPipeline? = null
     private var ambient_map:GPU.Texture? = null
@@ -977,6 +978,7 @@ package class Renderer {
                         color_targets:targets, name:"GFX.Scene3D half-resolution sun rays"))
             }
             // Keep at most two targets. The first frame never reads uninitialized pixels.
+            let sun = self.lighting.all()[self.ray_slot]
             var history:GPU.Texture? = null
             var weight = 0.0
             if self.skybox.sun_ray_temporal {
@@ -984,7 +986,9 @@ package class Renderer {
                     history = self.ray_map
                     self.ray_map = self.previous_rays
                     let distance = self.camera_position.subtract(self.previous_eye).length()
-                    weight = 0.86 * Math.max(0.0,1.0-distance*2.0)
+                    if sun.direction.subtract(self.previous_sun).length_squared() < 0.000001 {
+                        weight = 0.86 * Math.max(0.0,1.0-distance*2.0)
+                    }
                 }
                 self.previous_rays = history
             }
@@ -1010,16 +1014,16 @@ package class Renderer {
                     }
                 }
                 var inverse = Packing.instance_draw(self.view_projection.inverted(), Color.white())
-                let light = self.lighting.all()[self.ray_slot]
-                let toward = self.view_matrix.multiply(Math.Vec4(light.direction.negated(),0.0))
+                let toward = self.view_matrix.multiply(Math.Vec4(sun.direction.negated(),0.0))
                 var camera = Packing.ray_camera(self.camera_position,self.previous_projection,
                     Math.Vec4(toward.x,toward.y,toward.z,self.skybox.sun_contact_distance),self.focal_pixels*0.5)
                 var lighting = self.lighting_uniform
                 var settings = Packing.ray_settings(self.ray_slot,self.uses_occlusion(),weight,
-                    self.ray_phase as float * 0.61803399)
+                    self.ray_phase as float * 0.61803399,self.skybox.sun_ray_temporal_steps)
                 if self.skybox.sun_ray_temporal {
                     self.previous_projection = self.view_projection
                     self.previous_eye = self.camera_position
+                    self.previous_sun = sun.direction
                     self.ray_phase = self.ray_phase % 233 + 1
                 }
                 var shadows = self.shadow_uniform
@@ -1064,6 +1068,13 @@ package class Renderer {
     }
 
     func set_skybox(value:Skybox) {
+        if self.skybox.sun_scattering != value.sun_scattering ||
+            self.skybox.sun_anisotropy != value.sun_anisotropy ||
+            self.skybox.sun_ray_step != value.sun_ray_step ||
+            self.skybox.sun_ray_max_steps != value.sun_ray_max_steps ||
+            self.skybox.sun_ray_temporal_steps != value.sun_ray_temporal_steps {
+            self.ray_phase = 0
+        }
         self.skybox = value
     }
 

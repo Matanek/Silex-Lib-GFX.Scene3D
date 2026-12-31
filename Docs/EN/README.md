@@ -561,6 +561,18 @@ between frames. A second RGBA16F target stores previous depth and scattering.
 Reprojection rejects off-screen samples and incompatible depths. Moving
 0.5 units or more discards history. Use this for scenes with a fixed sun.
 
+Reprojection tests each of the four neighbours for depth agreement before
+interpolation. Changes to density, anisotropy, step size or sample budgets
+reset accumulation. A difference of at least 0.001 in length between sun
+direction vectors cancels the history weight.
+
+`Skybox.sun_ray_temporal_steps` caps new samples when history weight reaches
+0.6. Zero (the default) retains the ordinary budget. With
+`sun_ray_max_steps = 24` and a temporal cap of 12, stable regions take up to
+12 samples across the entire segment. Newly exposed areas take up to 24.
+Lower caps can increase noise and flicker through small openings. Moving
+shadows at unchanged receiver depth can linger briefly.
+
 `AmbientOcclusion.horizons` replaces the SSAO spiral with two perpendicular
 slices of six samples each. It integrates the cosine between visible horizons
 and keeps the bilateral filter. Both options default to false.

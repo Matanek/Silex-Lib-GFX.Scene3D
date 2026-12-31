@@ -153,11 +153,13 @@ func ray_camera(position:Math.Vec3, previous:Math.Mat4, toward_sun:Math.Vec4, fo
     return bytes
 }
 
-func ray_settings(slot:int, ambient:bool, weight:float, phase:float) str {
+func ray_settings(slot:int, ambient:bool, weight:float, phase:float, temporal_steps:int) str {
     var bytes = storage(32)
     var enabled = 0.0
     if ambient { enabled = 1.0 }
-    write_vec4(C.address_bits(C.mutable_string_pointer(bytes)), 0, Math.Vec4(slot as float,enabled,weight,phase))
+    let address = C.address_bits(C.mutable_string_pointer(bytes))
+    write_vec4(address, 0, Math.Vec4(slot as float,enabled,weight,phase))
+    write_float(address, 16, Math.clamp(temporal_steps as float,0.0,64.0))
     return bytes
 }
 
