@@ -589,6 +589,19 @@ ambiante atténue ce rebond diffus sur les surfaces non métalliques.
 Les objets qui masquent le soleil sur le sol participent au calcul.
 Le trajet du sol vers la surface ne fait pas l’objet d’un test de visibilité.
 
+## Limiter l’avance du CPU
+
+Avec `Scene3D.Plugin(hdr:true, limit_render_ahead:true)`, le moteur demande une
+barrière GPU lors de la soumission des cartes écran. Il soumet le Forward HDR
+et ses effets avant d’attendre cette barrière. La boucle peut ainsi lire les
+prochaines entrées pendant que le GPU termine le rendu. Cette option ne change
+ni la profondeur de la file de présentation ni le mode de synchronisation.
+
+L’option est désactivée par défaut. Elle reste sans effet si la scène ne
+soumet pas de cartes écran ou de rendu HDR, pendant la prévisualisation de
+l’occlusion et avec le profilage par passe. Comparer cadence et latence sur
+la machine cible avant de l’activer.
+
 ## Profilage par passe
 
 Créez un objet `Scene3D.PassProfile()` et passez-le au plugin avec

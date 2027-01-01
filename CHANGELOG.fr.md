@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Ajout de l’option `limit_render_ahead` pour limiter l’avance du CPU sur le GPU pendant le rendu HDR avec cartes écran.
+
 - Le Forward générique et les captures de sondes partagent une seule lecture anisotrope pour les canaux ORM lorsque l’image et la transformation UV coïncident.
 
 - Réutilisation de l’inverse de W fourni par la rastérisation pour l’occlusion et les rayons du Forward. Une composante interpolée en moins, avec conservation du cadrage hors écran et de la couverture MSAA.

@@ -147,7 +147,11 @@ test "MSAA resolves screen occlusion at an odd HDR height below output resolutio
     check_occlusion(true, true)
 }
 
-func check_occlusion(horizons:bool, msaa:bool = false) {
+test "limiting render ahead follows screen map toggles and preview frames" {
+    check_occlusion(true, true, true)
+}
+
+func check_occlusion(horizons:bool, msaa:bool = false, limit_ahead:bool = false) {
     var application = Application()
     application.add_plugin(WindowPlugin(WindowPlugin.Settings()
         ..width = 128 ..height = 128 ..hidden = true))
@@ -155,7 +159,7 @@ func check_occlusion(horizons:bool, msaa:bool = false) {
         antialiasing:Rendering.Antialiasing.none, presentation:false)))
     if msaa {
         application.add_plugin(Scene3D.Plugin(hdr:true, hdr_samples:GPU.Samples.four,
-            hdr_max_height:97, depth_prepass:true))
+            hdr_max_height:97, depth_prepass:true, limit_render_ahead:limit_ahead))
     } else {
         application.add_plugin(Scene3D.Plugin())
     }

@@ -211,6 +211,7 @@ package class Renderer {
     private var mapped_lighting:bool = false
     private var mapped_pipeline:GPU.GraphicsPipeline? = null
     private var mapped_probe:GPU.GraphicsPipeline? = null
+    private let limit_render_ahead:bool
     private let depth_prepass:bool
     private var depth_single:GPU.GraphicsPipeline? = null
     private var depth_double:GPU.GraphicsPipeline? = null
@@ -262,7 +263,8 @@ package class Renderer {
 
     init(cache_shadows:bool = false, hdr:bool = false, hdr_samples:GPU.Samples? = null, hdr_max_height:int = 0,
         depth_prepass:bool = false, temporal_upscaling:bool = false, hdr_target_fps:float = 0.0,
-        specialize_pbr:bool = false, pass_profile:PassProfile? = null) {
+        specialize_pbr:bool = false, pass_profile:PassProfile? = null, limit_render_ahead:bool = false) {
+        self.limit_render_ahead = limit_render_ahead
         self.hdr_target_fps = hdr_target_fps
         self.temporal_upscaling = temporal_upscaling
         self.pass_profile = pass_profile
@@ -713,12 +715,16 @@ package class Renderer {
                     self.scene_samples,self.frame_depth_format,probe:true,mapped:true)
             }
         }
-        if self.uses_screen_map() || self.reconstructs() { self.render_screen_map(device) }
-        if self.compose != null && self.camera_ready && self.viewport.x > 0.0 && self.viewport.y > 0.0 &&
-            !(self.occlusion.visualize && self.uses_occlusion()) {
-            self.render_hdr(device)
+        let draw_hdr = self.compose != null && self.camera_ready && self.viewport.x > 0.0 && self.viewport.y > 0.0 &&
+            !(self.occlusion.visualize && self.uses_occlusion())
+        var screen:GPU.Fence? = null
+        if self.uses_screen_map() || self.reconstructs() {
+            screen = self.render_screen_map(device, draw_hdr && self.limit_render_ahead)
         }
+        if draw_hdr { self.render_hdr(device) }
         self.prune_instance_models()
+        // The Forward pass is already queued. Bound CPU lead without draining it.
+        if var fence = screen { fence.wait() }
     }
 
     // Probe capture is independent of the viewer frustum and never samples another probe.
@@ -872,7 +878,7 @@ package class Renderer {
     }
 
     // One visible layer at half resolution, independent of the MSAA backbuffer.
-    private func render_screen_map(device:@GPU.Device) {
+    private func render_screen_map(device:@GPU.Device, track:bool) GPU.Fence? {
         if self.uses_occlusion() && self.occlusion_pipeline == null {
             let targets:GPU.ColorTargetFormat[] = [GPU.ColorTargetFormat(format:GPU.TextureFormat.rg16_float)]
             self.occlusion_pipeline = device.graphics_pipeline(
@@ -1080,7 +1086,9 @@ package class Renderer {
             commands.end_debug_group()
         }
         if var profile = self.pass_profile { profile.measure(device,commands,stage) }
+        elif track { return commands.submit_and_track() }
         else { commands.submit() }
+        return null
     }
 
     private func reconstructs() bool {

@@ -641,6 +641,18 @@ disables the effect. Ambient occlusion attenuates this diffuse bounce on
 nonmetallic surfaces. Objects can block sunlight reaching the ground.
 Visibility from the ground to the receiver is not tested.
 
+## Limit CPU render ahead
+
+With `Scene3D.Plugin(hdr:true, limit_render_ahead:true)`, the renderer requests
+a GPU fence when it submits the screen maps. It submits HDR Forward shading
+and post-processing before waiting for that fence. The loop can then poll
+input while the GPU finishes rendering. This setting leaves the presentation
+queue depth and present mode unchanged.
+
+The option defaults to off. It has no effect without both screen maps and
+HDR rendering, during occlusion preview, or with per-pass profiling. Compare
+throughput and latency on the target device before enabling it.
+
 ## Per-pass profiling
 
 Create a `Scene3D.PassProfile()` and pass it to

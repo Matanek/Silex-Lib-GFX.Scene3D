@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Add `limit_render_ahead` to bound CPU lead during HDR rendering with screen maps.
+
 - Reuse one anisotropic sample for matching ORM channels in generic Forward shading and reflection probe captures when the image and UV transform match.
 
 - Reuse rasterized reciprocal clip W for Forward occlusion and sunlight reconstruction, saving one interpolated component while preserving offscreen viewport mapping and MSAA coverage.
