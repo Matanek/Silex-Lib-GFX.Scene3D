@@ -597,6 +597,10 @@ On a face seen nearly edge on, the pixel centre can fall outside the
 triangle. As the depth difference approaches the filter tolerance, the
 renderer blends towards the depth at a covered point on the triangle.
 It keeps pixel-centre positions for normal calculations.
+At a silhouette, averaging depths can place a false blocker between two
+surfaces. When the normal combines several orientations, the renderer
+reduces the sample weight as the depth gap grows relative to the occlusion
+radius.
 This pass requires an additional multisampled target. With temporal
 upscaling, the geometry pass keeps one sample per pixel.
 

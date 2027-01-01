@@ -387,3 +387,59 @@ test "HDR MSAA keeps a thin horizon blocker between half-resolution texel centre
 test "HDR MSAA stabilizes a thin rib seen nearly edge on" {
     check_thin_contact(true)
 }
+
+func create_beam(world:&ECS.World, meshes:&Scene3D.Meshes) {
+    world.spawn(ECS.EntityRecipe()..with(Scene3D.Transform())..with(Scene3D.Camera(vertical_fov:1.176)))
+    let box = meshes.add(Scene3D.Geometry.Cube.make())
+    world.spawn(ECS.EntityRecipe()
+        ..with(Scene3D.Transform(position:Math.Vec3(0.0,0.87,-2.0),scale:Math.Vec3(5.0,0.7,0.5)))
+        ..with(Scene3D.Mesh(box))..with(Scene3D.Material()))
+    world.spawn(ECS.EntityRecipe()
+        ..with(Scene3D.Transform(position:Math.Vec3(0.0,0.0,-3.5),scale:Math.Vec3(10.0,10.0,1.0)))
+        ..with(Scene3D.Mesh(box))..with(Scene3D.Material()))
+}
+
+func inspect_beam(world:&ECS.World, device:@GPU.Device, surface:@GPU.Surface,
+    renderer:@Renderer, probe:&Probe, controller:&Application.Controller) {
+    let pixels = read_scene(device,surface,renderer)
+    var darkness = 0
+    var y = 47
+    while y < 53 {
+        var x = 32
+        while x < 96 {
+            darkness += 255 - (pixels[(y*128+x)*4] as int)
+            x++
+        }
+        y++
+    }
+    // The 0.75 gap exceeds the 0.68 radius. Allow one level per pixel
+    // for rounding as the silhouette sweeps a half-resolution texel.
+    assert(darkness <= 64 * 6)
+    if probe.frame == 8 {
+        controller.stop()
+        return
+    }
+    probe.frame++
+    let height = (probe.frame as float)*0.006
+    for entity in world.entities() {
+        if world.has<Scene3D.Camera>(entity) {
+            world.update<Scene3D.Transform>(entity, func(t:&Scene3D.Transform) {
+                t.position.y = height
+            })
+        }
+    }
+}
+
+test "HDR MSAA avoids false occlusion behind a suspended beam" {
+    var application = Application()
+    application.add_plugin(WindowPlugin(WindowPlugin.Settings()
+        ..width = 128 ..height = 128 ..hidden = true))
+    application.add_plugin(Rendering.Plugin(Rendering.Plugin.Settings(
+        antialiasing:Rendering.Antialiasing.none,presentation:false)))
+    application.add_plugin(Scene3D.Plugin(hdr:true,hdr_samples:GPU.Samples.four))
+    application.add_resource(Probe())
+    application.add_resource(Scene3D.AmbientOcclusion(enabled:true,horizons:true,visualize:true,radius:0.68))
+    application.add_system(Application.Schedule.startup,create_beam)
+    application.add_after_system(Application.Schedule.render,inspect_beam)
+    assert(application.run() == 0)
+}

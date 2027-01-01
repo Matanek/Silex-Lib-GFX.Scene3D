@@ -95,7 +95,8 @@ float2 fragment_main(VertexOutput input) : SV_Target0 {
                     if (j == 0) reach = min(reach, 1.0 + jitter);
                     float2 offset = round(dir * side * max(1.0, reach));
                     float2 coord = uv + offset / extent;
-                    float z = sourceMap.SampleLevel(sourceSampler, coord, 0).w;
+                    float4 probe = sourceMap.SampleLevel(sourceSampler, coord, 0);
+                    float z = probe.w;
                     float2 xy = ortho ? offset * units : offset * units * z + ray * (z-center.w);
                     float3 delta = float3(xy,center.w-z);
                     float d2 = max(dot(delta,delta),1e-8);
@@ -106,6 +107,12 @@ float2 fragment_main(VertexOutput input) : SV_Target0 {
                     // on and off as a bevel crosses a half-resolution pixel.
                     float above = dot(delta,normal);
                     float confidence = smoothstep(planeBias, planeBias + max(planeBias, depth * units.x), above);
+                    // A resolved silhouette can place a phantom blocker between
+                    // two distant surfaces. Trust mixed normals at contact,
+                    // then fade their contribution across large depth jumps.
+                    // A 3:1 mix of perpendicular normals has variance 3/8.
+                    float mixed = saturate((1.0 - dot(probe.xyz, probe.xyz)) * (8.0 / 3.0));
+                    confidence *= 1.0 - mixed * smoothstep(0.125, 0.25, delta.z / radius);
                     if (z > 0 && all(coord >= 0) && all(coord < 1))
                         horizon = max(horizon,lerp(limitCos,c,confidence * saturate(1.0-d2/(radius*radius))));
                 }

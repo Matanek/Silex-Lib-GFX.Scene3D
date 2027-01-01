@@ -545,6 +545,10 @@ du triangle. Lorsque l’écart de profondeur approche la tolérance du filtre,
 le moteur utilise progressivement la profondeur d’un point couvert par
 le triangle. Il conserve les positions au centre des pixels pour calculer
 les normales.
+Au bord d’une silhouette, la profondeur moyenne peut placer un obstacle
+fictif entre deux surfaces. Quand la normale mélange plusieurs orientations,
+le moteur réduit le poids de cet échantillon à mesure que l’écart de
+profondeur augmente par rapport au rayon d’occlusion.
 Cette passe nécessite une cible multisample supplémentaire. Avec la
 reconstruction temporelle à résolution supérieure, la géométrie conserve
 un seul échantillon par pixel.

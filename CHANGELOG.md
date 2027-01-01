@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Reduce false shadows on walls behind suspended objects with HDR MSAA horizon occlusion.
 - Reduce shadow fluctuations along thin ribs during camera motion with HDR MSAA horizon occlusion.
 - Adjust the horizon depth tolerance at grazing angles to preserve ground contact shadows.
 - Reduce contact shadow shimmer on thin edges by multisampling geometry for HDR horizon occlusion.
