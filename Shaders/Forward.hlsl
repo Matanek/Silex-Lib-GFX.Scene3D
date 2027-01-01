@@ -1065,7 +1065,7 @@ float4 ray_main(RayVertex input) : SV_Target0 {
     float depth = surface.w;
     if (depth <= 0.0) return 0.0;
     float ao = 0.0;
-    [branch] if (toneMappingSettings.y > 0.5) {
+    [branch] if (toneMappingSettings.y > 0.5 && toneMappingComparison.z < 1.0) {
         float2 texel = 1.0 / float2(w,h);
         ao = filter_occlusion(normalMap, normalSampler, input.position.xy * texel, texel).x;
     }
@@ -1106,9 +1106,11 @@ float4 ray_main(RayVertex input) : SV_Target0 {
             historyWeight = toneMappingSettings.z * saturate(support * 1.1);
         }
     }
-    // A moving camera changes the half-resolution sampling pattern.
-    // Converge faster at rest and reject unrelated visibility at similar depths.
-    if (toneMappingSettings.y > 0.5) {
+    // A fixed screen map guarantees the same receiver for each stratum.
+    // The scattering history can still be invalidated by a change of sun.
+    if (toneMappingComparison.z > 0.0) {
+        ao = lerp(ao, priorEffects.x, toneMappingComparison.z);
+    } else if (toneMappingSettings.y > 0.5) {
         float change = priorEffects.x - ao;
         float trust = 1.0 - smoothstep(0.18, 0.38, abs(change));
         float weight = toneMappingComparison.y > 0.5 ? 0.5 * historyWeight : min(0.72, historyWeight);

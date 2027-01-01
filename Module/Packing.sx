@@ -153,7 +153,8 @@ func ray_camera(position:Math.Vec3, previous:Math.Mat4, toward_sun:Math.Vec4, fo
     return bytes
 }
 
-func ray_settings(slot:int, ambient:bool, weight:float, phase:float, temporal_steps:int, stationary:bool) str {
+func ray_settings(slot:int, ambient:bool, weight:float, phase:float, temporal_steps:int, stationary:bool,
+    samples:int, settled:bool) str {
     var bytes = storage(32)
     var enabled = 0.0
     if ambient { enabled = 1.0 }
@@ -161,6 +162,8 @@ func ray_settings(slot:int, ambient:bool, weight:float, phase:float, temporal_st
     write_vec4(address, 0, Math.Vec4(slot as float,enabled,weight,phase))
     write_float(address, 16, Math.clamp(temporal_steps as float,0.0,64.0))
     if stationary { write_float(address, 20, 1.0) }
+    if settled { write_float(address, 24, 1.0) }
+    else if samples > 1 { write_float(address, 24, 1.0 - 1.0 / (samples as float)) }
     return bytes
 }
 

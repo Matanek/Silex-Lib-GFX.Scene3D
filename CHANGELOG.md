@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Stabilize contacts at rest with temporal rays by cycling through four horizon orientations.
 - Fix lighting jumps in the specialized PBR shader with a local probe and half-resolution sun rays.
 - Preserve more ambient occlusion on sloping surfaces during full-resolution reconstruction.
 

@@ -291,7 +291,7 @@ func inspect_skylight(world:&ECS.World, meshes:&Scene3D.Meshes, device:@GPU.Devi
     let wire = pixels[(64 * 128 + 110) * 4] as int
     let adjacent = pixels[(64 * 128 + 111) * 4] as int
     print("Volume covered=$(covered), partial=$(partial), open=$(open), wire=$(wire), adjacent=$(adjacent)")
-    if probe.frame == 5 {
+    if probe.frame == 11 {
         // Changing density must drop the strong scattering accumulated above.
         assert(open < covered + 8)
         controller.stop()
@@ -303,7 +303,7 @@ func inspect_skylight(world:&ECS.World, meshes:&Scene3D.Meshes, device:@GPU.Devi
         // Occlude a patch of the bright wall without changing the camera.
         // The first frame at the new depth must reject the long ray immediately.
         let patch = pixels[(64 * 128 + 117) * 4] as int
-        if probe.frame == 2 {
+        if probe.frame == 5 {
             assert(patch > covered + 50)
             let panel = meshes.add(Scene3D.Geometry.Cube.make(Math.Vec3(0.032, 0.15, 0.005)))
             world.spawn(ECS.EntityRecipe()
@@ -311,8 +311,8 @@ func inspect_skylight(world:&ECS.World, meshes:&Scene3D.Meshes, device:@GPU.Devi
                 ..with(Scene3D.Mesh(panel, casts_shadows:false))
                 ..with(Scene3D.Material(albedo:Color.black())))
         }
-        if probe.frame >= 3 { assert(patch < wire) }
-        if probe.frame == 4 { sky.sun_scattering = 0.0001 }
+        if probe.frame >= 6 { assert(patch < wire) }
+        if probe.frame == 10 { sky.sun_scattering = 0.0001 }
         probe.frame++
         return
     }
@@ -335,7 +335,7 @@ test "temporal rays preserve a wire and reject newly occluded history at rest" {
     check_skylight(24,true,true)
 }
 
-test "static skylight reuses geometry and AO until the panel appears while rays keep integrating" {
+test "static skylight converges over four horizon phases and restarts when a panel appears" {
     var profile = Scene3D.PassProfile()
     check_skylight(24,true,true,profile)
     var geometry = 0
@@ -346,7 +346,10 @@ test "static skylight reuses geometry and AO until the panel appears while rays 
         if timing.name == "Ambient occlusion" { ambient = timing.samples }
         if timing.name == "Volumetric sunlight + occlusion filter" { rays = timing.samples }
     }
-    assert(geometry == 2 && ambient == 2 && rays == 6)
+    // Each pose needs one rasterization and four AO evaluations. The
+    // density change on the last frame resets the shared history.
+    print("Skylight geometry=$(geometry), ambient=$(ambient), rays=$(rays)")
+    assert(geometry == 2 && ambient == 9 && rays == 12)
 }
 
 func check_skylight(limit:int, reduced:bool = false, temporal:bool = false,

@@ -154,6 +154,8 @@ package class Renderer {
     private var previous_projection:Math.Mat4 = Math.Mat4.identity()
     private var previous_eye:Math.Vec3 = Math.Vec3()
     private var previous_sun:Math.Vec3 = Math.Vec3()
+    private var horizon_phase:int = 0
+    private var horizon_samples:int = 0
     private var ray_phase:int = 0
     private var ray_pipeline:GPU.GraphicsPipeline? = null
     // Geometry and raw AO from the preceding reduced-ray view. The ray
@@ -927,8 +929,7 @@ package class Renderer {
         return self.ray_slot >= 0 || self.uses_occlusion()
     }
 
-    private func render_screen_inputs(device:@GPU.Device, commands:&GPU.CommandBuffer, stage:&str,
-        width:int, height:int) {
+    private func render_positions(commands:&GPU.CommandBuffer) {
         commands.begin_debug_group("Scene3D normals and depth")
         var colors:GPU.ColorTarget[] = [GPU.ColorTarget(texture:self.positions, clear:Color.transparent())]
         if let motion = self.motion { colors.append(GPU.ColorTarget(texture:motion,clear:Color.transparent())) }
@@ -963,51 +964,48 @@ package class Renderer {
         }
         pass.finish()
         commands.end_debug_group()
-        if self.uses_occlusion() {
-            if var profile = self.pass_profile {
-                profile.measure(device,commands,stage,width*height)
-                commands = device.commands()
-                stage = "Ambient occlusion"
-            }
-            commands.begin_debug_group("Scene3D contact occlusion and filter")
-            if let pipeline = self.occlusion_pipeline {
-                if let positions = self.positions {
-                    if let nearest = self.nearest_sampler {
-                        var screen = commands.render(GPU.ColorTarget(texture:self.raw_occlusion))
-                        screen.bind(pipeline)
-                        screen.fragment_sampler(0, positions, nearest)
-                        var parameters = Packing.vector(Math.Vec4(self.occlusion.radius,
-                            Math.max(self.occlusion.strength, 0.0), self.focal_pixels * 0.5, self.orthographic))
-                        var horizons = 0.0
-                        if self.occlusion.horizons { horizons = 1.0 }
-                        parameters += Packing.vector(Math.Vec4(horizons,0.0,0.0,0.0))
-                        screen.fragment_uniform(0, parameters, 32)
-                        screen.draw(3)
-                        screen.finish()
-                        if self.ray_slot < 0 {
-                            if let filter = self.occlusion_filter {
-                                if let raw = self.raw_occlusion {
-                                    if var profile = self.pass_profile {
-                                        commands.end_debug_group()
-                                        profile.measure(device,commands,stage,width*height)
-                                        commands = device.commands()
-                                        stage = "Occlusion filter"
-                                        commands.begin_debug_group("Scene3D occlusion filter")
-                                    }
-                                    var filtered = commands.render(GPU.ColorTarget(texture:self.ambient_map))
-                                    filtered.bind(filter)
-                                    filtered.fragment_sampler(0, raw, nearest)
-                                    filtered.fragment_uniform(0, parameters, 32)
-                                    filtered.draw(3)
-                                    filtered.finish()
+    }
+
+    private func render_occlusion(device:@GPU.Device, commands:&GPU.CommandBuffer, stage:&str,
+        width:int, height:int) {
+        commands.begin_debug_group("Scene3D contact occlusion and filter")
+        if let pipeline = self.occlusion_pipeline {
+            if let positions = self.positions {
+                if let nearest = self.nearest_sampler {
+                    var screen = commands.render(GPU.ColorTarget(texture:self.raw_occlusion))
+                    screen.bind(pipeline)
+                    screen.fragment_sampler(0, positions, nearest)
+                    var parameters = Packing.vector(Math.Vec4(self.occlusion.radius,
+                        Math.max(self.occlusion.strength, 0.0), self.focal_pixels * 0.5, self.orthographic))
+                    var horizons = 0.0
+                    if self.occlusion.horizons { horizons = 1.0 }
+                    parameters += Packing.vector(Math.Vec4(horizons,self.horizon_phase as float,0.0,0.0))
+                    screen.fragment_uniform(0, parameters, 32)
+                    screen.draw(3)
+                    screen.finish()
+                    if self.ray_slot < 0 {
+                        if let filter = self.occlusion_filter {
+                            if let raw = self.raw_occlusion {
+                                if var profile = self.pass_profile {
+                                    commands.end_debug_group()
+                                    profile.measure(device,commands,stage,width*height)
+                                    commands = device.commands()
+                                    stage = "Occlusion filter"
+                                    commands.begin_debug_group("Scene3D occlusion filter")
                                 }
+                                var filtered = commands.render(GPU.ColorTarget(texture:self.ambient_map))
+                                filtered.bind(filter)
+                                filtered.fragment_sampler(0, raw, nearest)
+                                filtered.fragment_uniform(0, parameters, 32)
+                                filtered.draw(3)
+                                filtered.finish()
                             }
                         }
                     }
                 }
             }
-            commands.end_debug_group()
         }
+        commands.end_debug_group()
     }
 
     // Batch reset invalidates changed mesh handles and raster state. Mesh
@@ -1104,10 +1102,33 @@ package class Renderer {
         var commands = device.commands()
         var stage = "Normals and depth"
         let reuse = self.reuse_screen_inputs()
-        if !reuse { self.render_screen_inputs(device,commands,stage,width,height) }
+        // Cycle the four horizon strata without rerasterizing static geometry.
+        let refine = self.ray_slot >= 0 && self.skybox.sun_ray_temporal &&
+            self.uses_occlusion() && self.occlusion.horizons
+        let reset_pattern = !refine && self.horizon_samples > 0
+        if !reuse || self.ray_phase == 0 || !refine { self.horizon_samples = 0 }
+        let settled = self.horizon_samples == 4
+        let update_ao = self.uses_occlusion() && (!reuse || reset_pattern || (refine && !settled))
+        if !reuse {
+            self.render_positions(commands)
+            if self.uses_occlusion() {
+                if var profile = self.pass_profile {
+                    profile.measure(device,commands,stage,width*height)
+                    commands = device.commands()
+                }
+            }
+        }
+        if update_ao {
+            stage = "Ambient occlusion"
+            if refine {
+                self.horizon_phase = (self.horizon_phase + 1) % 4
+                self.horizon_samples++
+            } else { self.horizon_phase = 0 }
+            self.render_occlusion(device,commands,stage,width,height)
+        }
         if self.ray_slot >= 0 {
             if var profile = self.pass_profile {
-                if !reuse {
+                if !reuse || update_ao {
                     profile.measure(device,commands,stage,width*height)
                     commands = device.commands()
                 }
@@ -1165,7 +1186,8 @@ package class Renderer {
                 var lighting = self.lighting_uniform
                 var settings = Packing.ray_settings(self.ray_slot,self.uses_occlusion(),weight,
                     self.ray_phase as float * 0.61803399,self.skybox.sun_ray_temporal_steps,
-                    weight > 0.0 && same_matrix(self.view_projection,self.previous_projection))
+                    history != null && same_matrix(self.view_projection,self.previous_projection),
+                    self.horizon_samples,settled)
                 if self.skybox.sun_ray_temporal {
                     self.previous_projection = self.view_projection
                     self.previous_eye = self.camera_position

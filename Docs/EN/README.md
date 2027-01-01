@@ -596,6 +596,11 @@ the history weight when occlusion changes sharply. Changing ambient
 occlusion settings resets the shared history. This does not filter the
 final colour.
 
+With temporal half-resolution rays and `horizons`, each pixel cycles
+through four orientations and offsets. When the view settles and the
+inputs can be reused, it completes the cycle over three additional frames and holds the resulting
+occlusion. Depth and normals stay cached throughout the cycle.
+
 With half-resolution rays, the renderer normalizes occlusion weights
 during full-resolution reconstruction. When the depth-tested weights
 sum to less than 0.5, it fades occlusion to avoid extending shadows

@@ -542,6 +542,12 @@ de chaque échantillon et réduit le poids de l’historique si l’occlusion ch
 fortement. Modifier les réglages d’occlusion réinitialise cet historique
 commun. Ce traitement ne filtre pas la couleur finale.
 
+Avec les rayons temporels à demi-résolution et `horizons`, chaque pixel
+alterne entre quatre orientations et décalages. Quand la vue se stabilise
+et que les entrées sont réutilisables, il complète le cycle en trois images supplémentaires,
+puis conserve l’occlusion obtenue. La profondeur et les normales restent
+en cache pendant ce cycle.
+
 Avec les rayons à demi-résolution, le moteur normalise les poids de
 l’occlusion lors du retour à pleine résolution. Si la somme des poids
 validés par la profondeur tombe sous 0,5, il atténue progressivement

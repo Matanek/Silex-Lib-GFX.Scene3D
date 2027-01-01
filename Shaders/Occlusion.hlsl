@@ -51,7 +51,8 @@ float2 fragment_main(VertexOutput input) : SV_Target0 {
     if (options.x > 0.5) {
         // Match the separable 1-2-1 filter. On a continuous surface each
         // parity contributes one quarter of the weight at every pixel.
-        uint2 cell = uint2(input.position.xy) & 1u;
+        uint phase = uint(options.y);
+        uint2 cell = (uint2(input.position.xy) & 1u) ^ uint2(phase & 1u, phase >> 1u);
         uint stratum = cell.x * 2u + (cell.y ^ cell.x);
         float rotation = (float(stratum) + 0.5) * (1.57079633 / 4.0);
         float jitter = (float(cell.y * 2u + cell.x) + 0.5) * 0.25;

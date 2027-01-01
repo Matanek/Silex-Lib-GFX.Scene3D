@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Stabilisation des contacts à l’arrêt avec les rayons temporels grâce à quatre orientations d’occlusion par horizons.
 - Correction d’un saut d’éclairage dans le shader PBR spécialisé avec une sonde locale et des rayons solaires à demi-résolution.
 - Meilleure conservation de l’occlusion ambiante sur les surfaces inclinées lors de la reconstruction à pleine résolution.
 
