@@ -658,3 +658,70 @@ test "screen sun contact shades the downstream edge and clears on disable" {
     application.add_after_system(Application.Schedule.render,inspect_patch)
     assert(application.run() == 0)
 }
+
+// The cube casts its far edge at x = 0.5 + 1.0 * 0.5. Magnify that
+// transition on the receiver, away from the contact and the cube itself.
+func create_penumbra(world:&ECS.World, meshes:&Scene3D.Meshes) {
+    create_contact_scene(world, meshes)
+    for entity in world.entities() {
+        if world.has<Scene3D.Camera>(entity) {
+            world.update<Scene3D.Transform>(entity, func(camera:&Scene3D.Transform) {
+                camera.position = Math.Vec3(1.0, 3.0, 0.0)
+            })
+        }
+        if world.has<Scene3D.SunLight>(entity) {
+            world.update<Scene3D.SunLight>(entity, func(light:&Scene3D.SunLight) {
+                light.shadow_follows_camera = false
+                light.shadow_size = Math.Vec2(16.0)
+                light.shadow.softness = 2.0
+            })
+        }
+    }
+}
+
+struct PenumbraProbe {
+    var soft_width:int = -1
+}
+
+func inspect_penumbra(device:@GPU.Device, surface:@GPU.Surface, renderer:@Renderer,
+    world:&ECS.World, probe:&PenumbraProbe, controller:&Application.Controller) {
+    let pixels = read_scene(device, surface, renderer)
+    let row = 64 * 128
+    let dark = pixels[(row + 8) * 4] as int
+    let bright = pixels[(row + 120) * 4] as int
+    assert(bright > dark + 80)
+    var width = 0
+    var x = 8
+    while x <= 120 {
+        let value = pixels[(row + x) * 4] as int
+        if value > dark + 8 && value < bright - 8 { width++ }
+        x++
+    }
+    if probe.soft_width < 0 {
+        probe.soft_width = width
+        for entity in world.entities() {
+            if world.has<Scene3D.SunLight>(entity) {
+                world.update<Scene3D.SunLight>(entity, func(light:&Scene3D.SunLight) {
+                    light.shadow.softness = 0.0
+                })
+            }
+        }
+        return
+    }
+    print("Projected edge width in pixels, PCSS $(probe.soft_width), bilinear $(width)")
+    assert(probe.soft_width > width + 3)
+    controller.stop()
+}
+
+test "a fixed sun retains a wider penumbra than a single bilinear comparison" {
+    var application = Application()
+    application.add_plugin(WindowPlugin(WindowPlugin.Settings()
+        ..width = 128 ..height = 128 ..hidden = true))
+    application.add_plugin(Rendering.Plugin(Rendering.Plugin.Settings(
+        antialiasing:Rendering.Antialiasing.none, presentation:false)))
+    application.add_plugin(Scene3D.Plugin())
+    application.add_resource(PenumbraProbe())
+    application.add_system(Application.Schedule.startup, create_penumbra)
+    application.add_after_system(Application.Schedule.render, inspect_penumbra)
+    assert(application.run() == 0)
+}

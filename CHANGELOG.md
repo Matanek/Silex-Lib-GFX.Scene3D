@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Optimized projected PCSS shadows by sharing blocker coordinates and using hardware edge clamping for full-atlas projections.
+
 - Added optional fence-based pass profiling and optimized point lights, grain, volumetric rays and horizon occlusion.
 
 - Optional Forward PBR specialization for mapped opaque surfaces with screen lighting or local reflections.

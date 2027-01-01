@@ -493,23 +493,6 @@ float atlas_shadow_compare(
     );
 }
 
-float atlas_shadow_depth(float2 uv, float4 rect, float localTexel) {
-    const float2 atlasTexel = float2(localTexel * rect.x, localTexel * rect.y);
-    const float2 atlasMin = rect.zw + atlasTexel * 0.5;
-    const float2 atlasMax = rect.zw + rect.xy - atlasTexel * 0.5;
-    const float2 atlasUv = clamp(uv * rect.xy + rect.zw, atlasMin, atlasMax);
-    uint width;
-    uint height;
-    shadowAtlas.GetDimensions(width, height);
-    const int2 lastPixel = int2(width - 1, height - 1);
-    const int2 pixel = clamp(
-        int2(atlasUv * float2(width, height)),
-        int2(0, 0),
-        lastPixel
-    );
-    return shadowAtlas.Load(int3(pixel, 0));
-}
-
 static const float2 shadowPoissonDisk[16] = {
     float2(-0.94201624, -0.39906216), float2( 0.94558609, -0.76890725),
     float2(-0.09418410, -0.92938870), float2( 0.34495938,  0.29387760),
@@ -530,15 +513,20 @@ float poisson_pcf_shadow(
     float2 depthGradient
 ) {
     float visibility = 0.0;
-    [unroll]
-    for (int sampleIndex = 0; sampleIndex < 16; ++sampleIndex) {
-        const float2 offset = shadowPoissonDisk[sampleIndex] * radius;
-        visibility += atlas_shadow_compare(
-            uv + offset,
-            rect,
-            texel,
-            receiverDepth + dot(depthGradient, offset)
-        );
+    // A single full-atlas projection can use the comparison sampler's
+    // clamp-to-edge directly. Packed faces still need their own bounds.
+    [branch] if (all(rect.xy == 1.0)) {
+        [unroll] for (int i = 0; i < 16; ++i) {
+            float2 offset = shadowPoissonDisk[i] * radius;
+            visibility += shadowAtlas.SampleCmpLevelZero(shadowSampler, uv + offset,
+                receiverDepth + dot(depthGradient, offset));
+        }
+    } else {
+        [unroll] for (int i = 0; i < 16; ++i) {
+            float2 offset = shadowPoissonDisk[i] * radius;
+            visibility += atlas_shadow_compare(uv + offset, rect, texel,
+                receiverDepth + dot(depthGradient, offset));
+        }
     }
     return visibility * (1.0 / 16.0);
 }
@@ -564,29 +552,35 @@ float pcss_shadow(
             minimumRadius > texel ? minimumRadius : 0.0),
         safeRadius
     );
-    static const float2 blockerOffsets[8] = {
-        float2(-0.5, -0.5), float2( 0.5, -0.5),
-        float2(-0.5,  0.5), float2( 0.5,  0.5),
-        float2(-1.0,  0.0), float2( 1.0,  0.0),
-        float2( 0.0, -1.0), float2( 0.0,  1.0)
-    };
-    float blockerDepth = 0.0;
-    float blockerCount = 0.0;
-    [unroll]
-    for (int sampleIndex = 0; sampleIndex < 8; ++sampleIndex) {
-        const float2 offset = blockerOffsets[sampleIndex] * searchRadius;
-        const float depth = atlas_shadow_depth(
-            uv + offset,
-            rect,
-            texel
-        );
-        const float centeredDepth = depth - dot(depthGradient, offset);
-        if (centeredDepth < receiverDepth - bias) {
-            blockerDepth += centeredDepth;
-            blockerCount += 1.0;
-        }
-    }
-    if (blockerCount < 0.5) return 1.0;
+    // The eight search taps share five coordinates per axis. Clamp each
+    // axis to this shadow tile before converting to integer atlas pixels.
+    uint width, height;
+    shadowAtlas.GetDimensions(width, height);
+    const float2 size = float2(width, height);
+    const float2 halfTexel = 0.5 * texel * rect.xy;
+    const float2 low = rect.zw + halfTexel;
+    const float2 high = rect.zw + rect.xy - halfTexel;
+    const float2 inner = float2(-0.5, 0.5) * searchRadius;
+    const float2 outer = float2(-1.0, 1.0) * searchRadius;
+    const int2 center = int2(clamp(uv * rect.xy + rect.zw, low, high) * size);
+    const int2 nearX = int2(clamp((uv.x + inner) * rect.x + rect.z, low.x, high.x) * size.x);
+    const int2 nearY = int2(clamp((uv.y + inner) * rect.y + rect.w, low.y, high.y) * size.y);
+    const int2 farX = int2(clamp((uv.x + outer) * rect.x + rect.z, low.x, high.x) * size.x);
+    const int2 farY = int2(clamp((uv.y + outer) * rect.y + rect.w, low.y, high.y) * size.y);
+    float4 corners = float4(
+        shadowAtlas.Load(int3(nearX.x, nearY.x, 0)), shadowAtlas.Load(int3(nearX.y, nearY.x, 0)),
+        shadowAtlas.Load(int3(nearX.x, nearY.y, 0)), shadowAtlas.Load(int3(nearX.y, nearY.y, 0)));
+    float4 axes = float4(
+        shadowAtlas.Load(int3(farX.x, center.y, 0)), shadowAtlas.Load(int3(farX.y, center.y, 0)),
+        shadowAtlas.Load(int3(center.x, farY.x, 0)), shadowAtlas.Load(int3(center.x, farY.y, 0)));
+    corners -= depthGradient.x * inner.xyxy + depthGradient.y * inner.xxyy;
+    axes -= float4(depthGradient.x * outer, depthGradient.y * outer);
+    const float reference = receiverDepth - bias;
+    const float4 cornerMask = float4(corners < reference);
+    const float4 axisMask = float4(axes < reference);
+    const float blockerCount = dot(cornerMask + axisMask, 1.0.xxxx);
+    [branch] if (blockerCount == 0.0) return 1.0;
+    const float blockerDepth = dot(corners, cornerMask) + dot(axes, axisMask);
     const float averageBlocker = blockerDepth / blockerCount;
     const float penumbra = (receiverDepth - averageBlocker) * lightSize
         / max(averageBlocker, 0.001);
@@ -595,8 +589,9 @@ float pcss_shadow(
         safeRadius
     );
     // Confirm the center before skipping the penumbra filter in the umbra.
-    if (blockerCount == 8.0 && filterRadius <= searchRadius &&
-        atlas_shadow_compare(uv, rect, texel, receiverDepth - bias) == 0.0) return 0.0;
+    [branch] if (blockerCount == 8.0 && filterRadius <= searchRadius) {
+        if (atlas_shadow_compare(uv, rect, texel, reference) == 0.0) return 0.0;
+    }
     return poisson_pcf_shadow(
         uv,
         rect,
