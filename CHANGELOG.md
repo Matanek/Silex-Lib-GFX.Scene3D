@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- Track screen and HDR render target areas in `PassTiming.total_pixels`.
+
+- Specialize Forward shading for local probes with one sun, half-resolution rays and a shared ORM texture.
+
 - Add `Mesh.spatially_grouped()` for static meshes and `OcclusionCulling.merge_gap_triangles` to reduce draw calls.
 
 - Add `OcclusionCulling` to skip triangle ranges outside the frustum or hidden by declared opaque volumes.

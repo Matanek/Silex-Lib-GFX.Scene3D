@@ -356,7 +356,7 @@ float3 indirect_light(float3 position, float3 normal) {
 }
 
 float3 evaluate_environment(
-    bool localProbe,
+    bool sunProbe, bool localProbe,
     float3 position,
     float3 normal,
     float3 viewDirection,
@@ -392,7 +392,7 @@ float3 evaluate_environment(
     [branch] if (insideProbe) {
         float3 lookup = probe_direction(position, reflection);
         float3 room = probe_radiance(lookup, roughness);
-        radiance = screen_reflection(position, reflection, roughness, room) * probeOriginIntensity.w;
+        radiance = (sunProbe ? room : screen_reflection(position, reflection, roughness, room)) * probeOriginIntensity.w;
         [branch] if (finish.y > 0.0)
             coat = probe_radiance(lookup, coatRoughness) * probeOriginIntensity.w;
     } else {
@@ -1197,7 +1197,7 @@ float grain(float3 p) {
     return lerp(layers.x, layers.y, f.z);
 }
 
-float4 shade_surface(VertexOutput input, bool frontFace, bool allowClip, bool ssao, bool localProbe, bool specialized) {
+float4 shade_surface(VertexOutput input, bool frontFace, bool allowClip, bool ssao, bool localProbe, bool specialized, bool sunProbe = false) {
     // Uniform per draw. Absent maps have neutral values.
     const uint flags = (uint)materialSettings.w;
     const float2 albedoUv = transformed_uv(
@@ -1265,7 +1265,7 @@ float4 shade_surface(VertexOutput input, bool frontFace, bool allowClip, bool ss
         textureRotationsA.w
     );
     float sampledOcclusion = 1.0;
-    [branch] if (finish.w > 0.5) sampledOcclusion = sampledMetallicRoughness.r;
+    [branch] if (sunProbe || finish.w > 0.5) sampledOcclusion = sampledMetallicRoughness.r;
     else if (flags & 32u) sampledOcclusion = occlusionMap.Sample(
         occlusionSampler,
         occlusionUv
@@ -1336,7 +1336,7 @@ float4 shade_surface(VertexOutput input, bool frontFace, bool allowClip, bool ss
     [branch] if (volumeGrid.y > 0.0 && metallic < 1.0)
         color += indirect_light(input.worldPosition, geometryNormal) * albedo * (1.0-metallic) * occlusion;
     color += evaluate_environment(
-        localProbe, input.worldPosition,
+        sunProbe, localProbe, input.worldPosition,
         normal,
         viewDirection,
         albedo,
@@ -1372,14 +1372,17 @@ float4 shade_surface(VertexOutput input, bool frontFace, bool allowClip, bool ss
         color += evaluate_light(pointIndex, lights[pointIndex], input.worldPosition, normal,
             shadowNormal, viewDirection, albedo, metallic, roughness, coatRoughness, true, true);
     }
+    // The reduced-ray slot identifies the only sun in this variant.
+    // Point lights were handled above, so no second iteration is needed.
+    if (sunProbe) mask = 1u << ((flags >> 7) - 1u);
     while (mask != 0u) {
         const int index = firstbitlow(mask);
-        mask &= mask - 1u;
+        mask = sunProbe ? 0u : (mask & (mask - 1u));
         float contact = 0.0;
         if (lightingSettings.y > 0.0 && environmentSunShape.z > 0.5 &&
             lights[index].colorType.w < 0.5 && materialSettings.x < 1.5) {
             float amount = -1.0;
-            if (ssao && (flags >> 7) == uint(index + 1)) {
+            if (sunProbe || (ssao && (flags >> 7) == uint(index + 1))) {
                 amount = reduced.x;
                 contact = reduced.y;
             }
@@ -1387,7 +1390,7 @@ float4 shade_surface(VertexOutput input, bool frontFace, bool allowClip, bool ss
                 amount = sun_scattering(index, input.worldPosition, viewDirection, input.position.xy, 0.0, sunGroundAlbedo.w);
             color += lights[index].colorType.rgb * lights[index].directionIntensity.w * amount;
         }
-        if (lights[index].colorType.w < 0.5 && any(sunGroundAlbedo.rgb > 0.0) && metallic < 1.0) {
+        if (!sunProbe && lights[index].colorType.w < 0.5 && any(sunGroundAlbedo.rgb > 0.0) && metallic < 1.0) {
             color += sun_ground_bounce(index, input.worldPosition, geometryNormal)
                 * albedo * (1.0 - metallic) * occlusion;
         }
@@ -1409,7 +1412,7 @@ float4 shade_surface(VertexOutput input, bool frontFace, bool allowClip, bool ss
         textureRotationsB.x
     );
     float3 sampledEmission = 1.0;
-    [branch] if (flags & 64u) sampledEmission = emissionMap.Sample(emissionSampler, emissionUv).rgb;
+    [branch] if (!sunProbe && (flags & 64u)) sampledEmission = emissionMap.Sample(emissionSampler, emissionUv).rgb;
     color += materialEmission.rgb * sampledEmission * materialSurface.w;
     float haze = environmentHorizonGlowColor.a;
     if (environmentSunShape.z > 0.5 && haze > 0.0) {
@@ -1454,4 +1457,10 @@ float4 mapped_main(VertexOutput input, bool frontFace : SV_IsFrontFace) : SV_Tar
 
 float4 mapped_probe_main(VertexOutput input, bool frontFace : SV_IsFrontFace) : SV_Target0 {
     return shade_surface(input, frontFace, false, probeMaxAO.w > 0.5, true, true);
+}
+
+// One shadowed sun with a reduced ray map, local probe and packed ORM.
+// The renderer excludes SSR, ground bounce and emission textures here.
+float4 sun_probe_main(VertexOutput input, bool frontFace : SV_IsFrontFace) : SV_Target0 {
+    return shade_surface(input, frontFace, false, true, true, true, true);
 }

@@ -43,3 +43,8 @@ test "compile mapped PBR with screen lighting and local reflections" {
     assert(mapped.layout().fragment.entry == "mapped_main")
     assert(reflected.layout().fragment.entry == "mapped_probe_main")
 }
+
+test "compile mapped PBR with packed ORM and a single sun probe" {
+    let program = GPU.ShaderProgram.hlsl(file:"../Shaders/Forward.hlsl", fragment:"sun_probe_main")
+    assert(program.layout().fragment.entry == "sun_probe_main")
+}

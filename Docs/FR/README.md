@@ -646,6 +646,13 @@ passe, son nombre d’exécutions `samples`, son cumul `total_ms` et son maximum
 `peak_ms`. Divisez le cumul par le nombre d’exécutions pour obtenir la moyenne.
 Une passe en cache peut être absente de la fenêtre mesurée.
 
+Les passes écran, le Forward HDR, la reconstruction temporelle et le bloom
+cumulent la surface de leurs cibles dans `total_pixels`. Lorsque ce compteur
+est positif, `total_ms * 1000000 / total_pixels` donne le coût en ms par
+mégapixel. Chaque pixel de la cible compte une fois, quel que soit le MSAA.
+Le résultat inclut le travail fixe de la passe et la géométrie. Un compteur
+nul indique que la surface de la passe est inconnue.
+
 Ce diagnostic sépare les soumissions et attend que le GPU soit disponible
 avant de chronométrer chaque soumission jusqu’au signal de fin. La durée
 inclut la latence du pilote et de la synchronisation. Elle exclut
@@ -659,10 +666,17 @@ partagée de GFX.Rendering et sont hors mesure.
 
 ## Spécialisation PBR
 
-`Scene3D.Plugin(specialize_pbr:true)` active deux variantes du rendu Forward
+`Scene3D.Plugin(specialize_pbr:true)` active trois variantes du rendu Forward
 pour les surfaces opaques éclairées à simple face avec textures d’albédo,
 de normales et de métallicité/rugosité. Elles utilisent une carte écran
 ou une sonde locale.
+
+Une variante dédiée aux sondes locales traite directement le soleil unique
+qui produit la carte de rayons à demi-résolution. Elle nécessite une texture
+ORM commune, sans texture d’émission, sans réflexions en espace écran et
+sans rebond solaire analytique du sol. Elle conserve les lumières ponctuelles
+compatibles, le volume d’irradiance, l’émission constante et les ombres.
+Le moteur réévalue ces conditions à chaque image.
 
 Même sans spécialisation, le Forward et les captures de sondes lisent une
 seule fois la texture ORM si l’occlusion et la métallicité/rugosité utilisent

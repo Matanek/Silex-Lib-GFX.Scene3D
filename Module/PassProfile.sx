@@ -6,6 +6,8 @@ public struct PassTiming {
     var samples:int = 0
     var total_ms:float = 0.0
     var peak_ms:float = 0.0
+    // Accumulate actual render target areas, including resolution changes.
+    var total_pixels:uint64 = 0
 }
 
 // Diagnostic only. Drain prior work before starting the timer and stop at
@@ -16,7 +18,7 @@ public class PassProfile {
     func timings() @PassTiming[..] { return @self.entries[0:self.entries.count()] }
     func reset() { self.entries.clear() }
 
-    package func measure(device:@GPU.Device, commands:&GPU.CommandBuffer, name:str) {
+    package func measure(device:@GPU.Device, commands:&GPU.CommandBuffer, name:str, pixels:int = 0) {
         device.wait_until_idle()
         var clock = Clock()
         clock.tick()
@@ -27,6 +29,7 @@ public class PassProfile {
         while i < self.entries.count() && self.entries[i].name != name { i++ }
         if i == self.entries.count() { self.entries.append(PassTiming(name:name)) }
         self.entries[i].samples++
+        self.entries[i].total_pixels += pixels as uint64
         self.entries[i].total_ms += ms
         if ms > self.entries[i].peak_ms { self.entries[i].peak_ms = ms }
     }

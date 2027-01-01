@@ -214,6 +214,8 @@ package class Renderer {
     private let specialize_pbr:bool
     private var mapped_lighting:bool = false
     private var mapped_pipeline:GPU.GraphicsPipeline? = null
+    private var use_sun_probe:bool = false
+    private var sun_probe_pipeline:GPU.GraphicsPipeline? = null
     private var mapped_probe:GPU.GraphicsPipeline? = null
     private var culling:OcclusionCulling?
     private let limit_render_ahead:bool
@@ -725,10 +727,21 @@ package class Renderer {
         }
         self.ray_slot = slot
         self.mapped_lighting = self.specialize_pbr && supports_mapped_lighting(self.lighting, self.shadows)
+        self.use_sun_probe = self.mapped_lighting && supports_sun_probe(self.lighting,self.skybox,slot)
         if self.mapped_lighting {
             if self.mapped_pipeline == null && self.uses_screen_map() {
                 self.mapped_pipeline = forward_pipeline(device,self.scene_format,false,false,
                     self.scene_samples,self.frame_depth_format,occluded:true,mapped:true)
+            }
+            if self.use_sun_probe && self.sun_probe_pipeline == null {
+                for index in self.probe_batches {
+                    var batch = self.batches[index]
+                    if batch.packed_orm && self.draws[batch.draw_index].textures.emission == null {
+                        self.sun_probe_pipeline = forward_pipeline(device,self.scene_format,false,false,
+                            self.scene_samples,self.frame_depth_format,probe:true,mapped:true,sun_probe:true)
+                        break
+                    }
+                }
             }
             if self.mapped_probe == null && self.reflect_pipeline != null {
                 self.mapped_probe = forward_pipeline(device,self.scene_format,false,false,
@@ -989,7 +1002,7 @@ package class Renderer {
         commands.end_debug_group()
         if self.uses_occlusion() {
             if var profile = self.pass_profile {
-                profile.measure(device,commands,stage)
+                profile.measure(device,commands,stage,width*height)
                 commands = device.commands()
                 stage = "Ambient occlusion"
             }
@@ -1012,7 +1025,7 @@ package class Renderer {
                             if let raw = self.raw_occlusion {
                                 if var profile = self.pass_profile {
                                     commands.end_debug_group()
-                                    profile.measure(device,commands,stage)
+                                    profile.measure(device,commands,stage,width*height)
                                     commands = device.commands()
                                     stage = "Occlusion filter"
                                     commands.begin_debug_group("Scene3D occlusion filter")
@@ -1032,7 +1045,7 @@ package class Renderer {
         }
         if self.ray_slot >= 0 {
             if var profile = self.pass_profile {
-                profile.measure(device,commands,stage)
+                profile.measure(device,commands,stage,width*height)
                 commands = device.commands()
                 stage = "Volumetric sunlight"
             }
@@ -1105,7 +1118,7 @@ package class Renderer {
             }
             commands.end_debug_group()
         }
-        if var profile = self.pass_profile { profile.measure(device,commands,stage) }
+        if var profile = self.pass_profile { profile.measure(device,commands,stage,width*height) }
         elif track { return commands.submit_and_track() }
         else { commands.submit() }
         return null
@@ -1224,6 +1237,8 @@ package class Renderer {
         }
         var commands = device.commands()
         var stage = "HDR Forward"
+        var stage_pixels = 0
+        if self.pass_profile != null { stage_pixels = self.levels[0].width()*self.levels[0].height() }
         commands.begin_debug_group("Scene3D HDR forward shading")
         var colors:GPU.ColorTarget[] = [target]
         var pass = commands.render(colors, GPU.DepthTarget(texture:self.hdr_depth))
@@ -1232,9 +1247,10 @@ package class Renderer {
         commands.end_debug_group()
         if self.reconstructs() {
             if var profile = self.pass_profile {
-                profile.measure(device,commands,stage)
+                profile.measure(device,commands,stage,stage_pixels)
                 commands = device.commands()
                 stage = "Temporal reconstruction"
+                stage_pixels = (self.output_size.x as int)*(self.output_size.y as int)
             }
             commands.begin_debug_group("Scene3D temporal reconstruction")
             if let positions = self.positions {
@@ -1251,9 +1267,10 @@ package class Renderer {
         }
         if self.tone_mapping.bloom > 0.0 {
             if var profile = self.pass_profile {
-                profile.measure(device,commands,stage)
+                profile.measure(device,commands,stage,stage_pixels)
                 commands = device.commands()
                 stage = "Bloom 1"
+                stage_pixels = self.levels[1].width()*self.levels[1].height()
             }
             commands.begin_debug_group("Scene3D bloom")
             if let pipeline = self.downsample {
@@ -1270,9 +1287,10 @@ package class Renderer {
                         if level < 3 {
                             if var profile = self.pass_profile {
                                 commands.end_debug_group()
-                                profile.measure(device,commands,stage)
+                                profile.measure(device,commands,stage,stage_pixels)
                                 commands = device.commands()
                                 stage = "Bloom $(level + 1)"
+                                stage_pixels = self.levels[level+1].width()*self.levels[level+1].height()
                                 commands.begin_debug_group("Scene3D bloom")
                             }
                         }
@@ -1283,7 +1301,7 @@ package class Renderer {
             }
             commands.end_debug_group()
         }
-        if var profile = self.pass_profile { profile.measure(device,commands,stage) }
+        if var profile = self.pass_profile { profile.measure(device,commands,stage,stage_pixels) }
         else { commands.submit() }
     }
 
@@ -1386,7 +1404,10 @@ package class Renderer {
             source.material.translucency == 0.0 && source.textures.albedo != null &&
             source.textures.normal != null && source.textures.metallic_roughness != null &&
             (has_probe || self.uses_screen_map()) {
-            if has_probe { selected = self.mapped_probe }
+            if has_probe && self.use_sun_probe && batch.packed_orm && source.textures.emission == null &&
+                self.sun_probe_pipeline != null {
+                selected = self.sun_probe_pipeline
+            } elif has_probe { selected = self.mapped_probe }
             else { selected = self.mapped_pipeline }
         }
         if let pipeline = selected {
@@ -2835,6 +2856,20 @@ func supports_mapped_lighting(lighting:@Lighting.Frame, shadows:@Shadows.Frame) 
     return true
 }
 
+// Called after supports_mapped_lighting and reduced_sun have checked the
+// point shadows, sun projection and screen map for this view.
+func supports_sun_probe(lighting:@Lighting.Frame, sky:@Skybox, slot:int) bool {
+    if slot < 0 || slot >= lighting.count() || sky.screen_reflections { return false }
+    let bounce = sky.sun_ground_albedo
+    if bounce.r > 0.0 || bounce.g > 0.0 || bounce.b > 0.0 { return false }
+    var index = 0
+    for light in lighting.all() {
+        if (light.kind == LightKind.sun) != (index == slot) { return false }
+        index++
+    }
+    return true
+}
+
 local func forward_pipeline(
     device:@GPU.Device,
     format:GPU.TextureFormat,
@@ -2847,7 +2882,8 @@ local func forward_pipeline(
     occluded:bool = false,
     probe:bool = false,
     depth_only:bool = false,
-    mapped:bool = false
+    mapped:bool = false,
+    sun_probe:bool = false
 ) GPU.GraphicsPipeline {
     var cull = GPU.Cull.back
     if double_sided { cull = GPU.Cull.none }
@@ -2882,6 +2918,9 @@ local func forward_pipeline(
     if depth_only {
         shader = GPU.ShaderProgram.hlsl(file:"../Shaders/Forward.hlsl", fragment:"depth_main")
         name = "GFX.Scene3D opaque depth prepass"
+    } elif sun_probe {
+        shader = GPU.ShaderProgram.hlsl(file:"../Shaders/Forward.hlsl", fragment:"sun_probe_main")
+        name = "GFX.Scene3D mapped PBR with local reflections and one sun"
     } elif mapped && probe {
         shader = GPU.ShaderProgram.hlsl(file:"../Shaders/Forward.hlsl", fragment:"mapped_probe_main")
         name = "GFX.Scene3D mapped PBR with local reflections"

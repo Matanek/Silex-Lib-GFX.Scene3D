@@ -693,6 +693,12 @@ execution count `samples`, accumulated time `total_ms` and maximum `peak_ms`.
 Divide the total by the count for the mean. Cached passes can be absent
 during the measurement window.
 
+Screen maps, HDR Forward, temporal reconstruction and bloom accumulate their
+target areas in `total_pixels`. When this counter is positive, divide
+`total_ms * 1000000` by `total_pixels` for milliseconds per megapixel. Each
+target pixel counts once regardless of MSAA. The result includes fixed pass
+overhead and geometry. Zero indicates an untracked pass area.
+
 This diagnostic splits submissions and drains prior GPU work before timing
 each submission through fence completion. Durations include driver and
 synchronization latency and exclude command recording. Adding them does
@@ -704,9 +710,15 @@ non-HDR drawing belong to the shared GFX.Rendering pass and are excluded.
 
 ## PBR specialization
 
-`Scene3D.Plugin(specialize_pbr:true)` enables two Forward variants for
+`Scene3D.Plugin(specialize_pbr:true)` enables three Forward variants for
 single-sided, lit opaque surfaces with albedo, normal and metallic/roughness
 maps. They use a screen map or a local probe.
+
+A local probe variant evaluates the single sun that supplies the half-resolution
+ray map directly. It requires a shared ORM texture, no emission texture,
+no screen-space reflections and no analytic sun bounce from the ground.
+Compatible point lights, the irradiance volume, constant emission and shadows
+remain active. The renderer rechecks these conditions each frame.
 
 Even without specialization, Forward shading and probe captures sample the
 ORM texture once when occlusion and metallic/roughness use the same image,

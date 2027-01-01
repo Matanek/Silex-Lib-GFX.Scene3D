@@ -432,11 +432,15 @@ func check_bloom(plugin:Scene3D.Plugin) {
 
 test "profile HDR and each bloom level without changing the emitted image" {
     var profile = Scene3D.PassProfile()
-    check_bloom(Scene3D.Plugin(hdr:true, pass_profile:profile))
+    // Cap the square HDR target independently of the window backing scale.
+    check_bloom(Scene3D.Plugin(hdr:true, hdr_max_height:96, pass_profile:profile))
     {
         let timings = profile.timings()
         assert(timings.count() == 4)
         assert(timings[0].name == "HDR Forward" && timings[0].samples > timings[1].samples)
+        assert(timings[0].total_pixels == (timings[0].samples*96*96) as uint64)
+        assert(timings[1].total_pixels == (timings[1].samples*48*48) as uint64)
+        assert(timings[3].total_pixels == (timings[3].samples*12*12) as uint64)
         assert(timings[1].name == "Bloom 1" && timings[1].samples > 0)
         assert(timings[2].name == "Bloom 2" && timings[3].name == "Bloom 3")
     }

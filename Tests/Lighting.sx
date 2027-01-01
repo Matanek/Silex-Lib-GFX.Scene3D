@@ -1,3 +1,4 @@
+use GFX.Scene3D.Renderer.supports_sun_probe
 use GFX.Scene3D.Renderer.supports_mapped_lighting
 use GFX.Scene3D.Batches
 use GFX.Scene3D.Shadows
@@ -144,4 +145,26 @@ test "bound the mapped PBR reach mask after the lighting frame changes" {
         shadows.rebuild(lighting, null)
         assert(supports_mapped_lighting(lighting, shadows) == (count <= 8))
     }
+}
+
+test "single sun probe follows the ray slot and respects optional lighting" {
+    var world = ECS.World()
+    world.spawn(ECS.EntityRecipe()..with(Scene3D.Transform())
+        ..with(Scene3D.PointLight(shadow:Scene3D.Shadow(enabled:false))))
+    world.spawn(ECS.EntityRecipe()..with(Scene3D.SunLight()))
+    var lighting = Frame()
+    lighting.rebuild(world)
+    var sky = Scene3D.Skybox.procedural(Scene3D.ProceduralSky.afternoon())
+    assert(supports_sun_probe(lighting,sky,1))
+    assert(!supports_sun_probe(lighting,sky,0))
+    assert(!supports_sun_probe(lighting,sky,-1))
+    sky.screen_reflections = true
+    assert(!supports_sun_probe(lighting,sky,1))
+    sky.screen_reflections = false
+    sky.sun_ground_albedo = Color.rgb(0.0,0.01,0.0)
+    assert(!supports_sun_probe(lighting,sky,1))
+    sky.sun_ground_albedo = Color.black()
+    world.spawn(ECS.EntityRecipe()..with(Scene3D.SunLight()))
+    lighting.rebuild(world)
+    assert(!supports_sun_probe(lighting,sky,1))
 }

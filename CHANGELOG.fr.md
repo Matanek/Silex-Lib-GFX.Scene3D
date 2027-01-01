@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- Cumul des pixels des cibles écran et HDR dans `PassTiming.total_pixels`.
+
+- Spécialisation du Forward pour les sondes locales avec un seul soleil, des rayons à demi-résolution et une texture ORM commune.
+
 - Ajout de `Mesh.spatially_grouped()` pour les maillages statiques et de `OcclusionCulling.merge_gap_triangles` pour réduire les appels de dessin.
 
 - Ajout de `OcclusionCulling` pour filtrer les plages de triangles hors champ ou occultées par des volumes opaques déclarés.
