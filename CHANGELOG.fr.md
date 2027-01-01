@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Ajustement de la tolérance de profondeur selon l’angle de vue pour préserver les ombres de contact au sol.
 - Réduction du scintillement des ombres de contact sur les arêtes fines grâce au MSAA de la géométrie utilisée par l’occlusion par horizons en HDR.
 - Stabilisation des contacts à l’arrêt avec les rayons temporels grâce à quatre orientations d’occlusion par horizons.
 - Correction d’un saut d’éclairage dans le shader PBR spécialisé avec une sonde locale et des rayons solaires à demi-résolution.

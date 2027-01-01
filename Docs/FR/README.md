@@ -545,6 +545,10 @@ reconstruction temporelle à résolution supérieure, la géométrie conserve
 un seul échantillon par pixel.
 
 Le calcul pondère progressivement les échantillons proches du plan tangent.
+Sur une surface vue en biais, le moteur projette l’erreur de profondeur
+sur la normale pour mieux conserver les contacts fins. Lorsque plusieurs
+faces partagent un pixel, il rétablit progressivement la tolérance
+complète pour limiter le scintillement des chanfreins.
 Lorsque les rayons solaires à demi-résolution utilisent un historique temporel,
 le moteur reprojette aussi l’occlusion ambiante. Il vérifie la profondeur
 de chaque échantillon et réduit le poids de l’historique si l’occlusion change

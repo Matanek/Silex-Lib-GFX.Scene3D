@@ -53,6 +53,13 @@ float2 fragment_main(VertexOutput input) : SV_Target0 {
         // Use its direction for the plane test and retain its squared length.
         float coherence = saturate(dot(normal, normal));
         normal *= rsqrt(max(coherence, 1e-8));
+        // Depth quantization displaces a point along its view ray. Only
+        // the component perpendicular to the receiver changes its plane test.
+        // Mixed normals do not define a single plane. Restore the full
+        // tolerance at the variance of a 45-degree, equal-coverage bevel.
+        float planar = smoothstep(0.85355339, 1.0, coherence);
+        float projectedBias = max(radius * 0.004, center.w * 0.0011 * saturate(dot(eye, normal)));
+        float planeBias = lerp(bias, projectedBias, planar);
         // Match the separable 1-2-1 filter. On a continuous surface each
         // parity contributes one quarter of the weight at every pixel.
         uint phase = uint(options.y);
@@ -98,7 +105,7 @@ float2 fragment_main(VertexOutput input) : SV_Target0 {
                     // A quantized depth step must not switch an entire slice
                     // on and off as a bevel crosses a half-resolution pixel.
                     float above = dot(delta,normal);
-                    float confidence = smoothstep(bias, bias + max(bias, depth * units.x), above);
+                    float confidence = smoothstep(planeBias, planeBias + max(planeBias, depth * units.x), above);
                     if (z > 0 && all(coord >= 0) && all(coord < 1))
                         horizon = max(horizon,lerp(limitCos,c,confidence * saturate(1.0-d2/(radius*radius))));
                 }

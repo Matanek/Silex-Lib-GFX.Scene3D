@@ -597,6 +597,9 @@ This pass requires an additional multisampled target. With temporal
 upscaling, the geometry pass keeps one sample per pixel.
 
 Horizon samples near the tangent plane gain weight gradually.
+At grazing angles, the renderer projects the depth error onto the surface
+normal to preserve fine contacts. Where several faces share a pixel,
+it gradually restores the full tolerance to limit shimmer on bevels.
 When half-resolution sun rays use temporal history, the renderer also
 reprojects ambient occlusion. It checks each sample’s depth and reduces
 the history weight when occlusion changes sharply. Changing ambient

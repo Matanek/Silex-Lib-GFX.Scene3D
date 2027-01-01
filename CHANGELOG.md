@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Adjust the horizon depth tolerance at grazing angles to preserve ground contact shadows.
 - Reduce contact shadow shimmer on thin edges by multisampling geometry for HDR horizon occlusion.
 - Stabilize contacts at rest with temporal rays by cycling through four horizon orientations.
 - Fix lighting jumps in the specialized PBR shader with a local probe and half-resolution sun rays.
