@@ -714,6 +714,7 @@ func create_penumbra(world:&ECS.World, meshes:&Scene3D.Meshes) {
 }
 
 struct PenumbraProbe {
+    var magnified:bool = false
     var soft_width:int = -1
 }
 
@@ -742,8 +743,34 @@ func inspect_penumbra(device:@GPU.Device, surface:@GPU.Surface, renderer:@Render
         }
         return
     }
-    print("Projected edge width in pixels, PCSS $(probe.soft_width), bilinear $(width)")
-    assert(probe.soft_width > width + 3)
+    if !probe.magnified {
+        // Magnify the transition so one shadow texel spans many pixels.
+        // A sparse blocker decision must not turn a partial result into 0 or 1.
+        assert(probe.soft_width > width + 3)
+        probe.magnified = true
+        for entity in world.entities() {
+            if world.has<Scene3D.Camera>(entity) {
+                world.update<Scene3D.Camera>(entity, func(camera:&Scene3D.Camera) {
+                    camera.vertical_fov *= 0.25
+                })
+            }
+            if world.has<Scene3D.SunLight>(entity) {
+                world.update<Scene3D.SunLight>(entity, func(light:&Scene3D.SunLight) {
+                    light.shadow.softness = 2.0
+                })
+            }
+        }
+        return
+    }
+    var peak = 0.0
+    x = 9
+    while x <= 120 {
+        let step = Math.abs((pixels[(row+x)*4] as int) - (pixels[(row+x-1)*4] as int))
+        if step > peak { peak = step }
+        x++
+    }
+    print("Magnified solar edge peak step $(peak)")
+    assert(width > probe.soft_width * 2 && peak < 16.0)
     controller.stop()
 }
 

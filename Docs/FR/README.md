@@ -314,7 +314,9 @@ Le renderer choisit D32, puis D24 ou D16. Les ombres utilisent biais de
 profondeur, PCSS et transition chevauchée entre cascades. Le back-face culling
 reste actif pour un matériau simple-face et est désactivé par `double_sided`, y
 compris dans les shadow maps. Une douceur nulle sélectionne une comparaison
-bilinéaire unique.
+bilinéaire unique. Pour une ombre solaire douce, le filtre conserve ses
+16 comparaisons même si les huit sondes de recherche donnent toutes le
+même résultat. Cela évite les marches visibles sur les murs proches.
 
 ## Batching automatique
 
@@ -526,7 +528,9 @@ Les ombres mobiles à profondeur constante peuvent persister brièvement.
 
 `AmbientOcclusion.horizons` remplace la spirale SSAO par deux coupes
 orthogonales de six échantillons. Le calcul intègre le cosinus entre les
-horizons visibles et conserve le filtre bilatéral. Les deux options sont
+horizons visibles et conserve le filtre bilatéral. La rotation des coupes
+sur un quart de tour et la variation indépendante des distances de sondage
+limitent les hachures au pied des objets. Les deux options sont
 désactivées par défaut.
 
 ## Éclairage indirect précalculé

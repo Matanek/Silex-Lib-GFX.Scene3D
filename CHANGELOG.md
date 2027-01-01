@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Smooth stair steps in soft sun shadows and reduce hatching in horizon-based ambient occlusion.
+
 - Fuse ambient occlusion filtering with half-resolution sun rays and reuse normals, depth and raw occlusion while inputs stay unchanged.
 
 - Track screen and HDR render target areas in `PassTiming.total_pixels`.

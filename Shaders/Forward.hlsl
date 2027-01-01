@@ -543,7 +543,8 @@ float pcss_shadow(
     float texel,
     float softness,
     float2 depthGradient,
-    float minimumRadius
+    float minimumRadius,
+    bool sun
 ) {
     if (softness <= 0.0001) {
         return atlas_shadow_compare(uv, rect, texel, receiverDepth - bias);
@@ -583,9 +584,11 @@ float pcss_shadow(
     const float4 cornerMask = float4(corners < reference);
     const float4 axisMask = float4(axes < reference);
     const float blockerCount = dot(cornerMask + axisMask, 1.0.xxxx);
-    [branch] if (blockerCount == 0.0) return 1.0;
+    // Sparse probes cannot certify the footprint of a wide solar filter.
+    // On a miss keep its minimum radius so the final taps fade continuously.
+    [branch] if (!sun && blockerCount == 0.0) return 1.0;
     const float blockerDepth = dot(corners, cornerMask) + dot(axes, axisMask);
-    const float averageBlocker = blockerDepth / blockerCount;
+    const float averageBlocker = blockerCount > 0.0 ? blockerDepth / max(blockerCount, 1.0) : receiverDepth;
     const float penumbra = (receiverDepth - averageBlocker) * lightSize
         / max(averageBlocker, 0.001);
     const float filterRadius = min(
@@ -593,7 +596,7 @@ float pcss_shadow(
         safeRadius
     );
     // Confirm the center before skipping the penumbra filter in the umbra.
-    [branch] if (blockerCount == 8.0 && filterRadius <= searchRadius) {
+    [branch] if (!sun && blockerCount == 8.0 && filterRadius <= searchRadius) {
         if (atlas_shadow_compare(uv, rect, texel, reference) == 0.0) return 0.0;
     }
     return poisson_pcf_shadow(
@@ -741,7 +744,8 @@ float projected_face_shadow(
         texel,
         shadowSlots[lightIndex].w,
         depthGradient,
-        texel * (sun ? max(1.0, 2.0 * shadowSlots[lightIndex].w) : 1.0)
+        texel * (sun ? max(1.0, 2.0 * shadowSlots[lightIndex].w) : 1.0),
+        sun
     );
 }
 

@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Correction des marches dans les pénombres solaires et réduction des hachures de l’occlusion ambiante par horizons.
+
 - Fusion du filtre d’occlusion ambiante avec les rayons à demi-résolution et réutilisation des normales, de la profondeur et de l’occlusion brute à entrées constantes.
 
 - Cumul des pixels des cibles écran et HDR dans `PassTiming.total_pixels`.

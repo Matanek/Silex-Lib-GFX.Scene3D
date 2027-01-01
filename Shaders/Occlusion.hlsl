@@ -51,13 +51,17 @@ float2 fragment_main(VertexOutput input) : SV_Target0 {
     const float noise = frac(52.982 * frac(dot(floor(input.position.xy), float2(0.06711056, 0.00583715))));
     const float phase = noise * 6.2831853;
     if (options.x > 0.5) {
+        // The two bidirectional slices repeat every quarter turn. Rotate
+        // inside that interval and decorrelate radial jitter from direction.
+        float rotation = noise * 1.57079633;
+        float jitter = frac(dot(floor(input.position.xy), float2(0.75487766,0.56984029)));
         float3 v = normalize(eye);
         float visible = 0.0;
         float total = 0.0;
         // Two orthogonal slices, three probes on each side. Compare the
         // visible integral to the unoccluded one for the same projected normal.
         [unroll] for (int slice = 0; slice < 2; ++slice) {
-            float angle = phase + 1.57079633 * slice;
+            float angle = rotation + 1.57079633 * slice;
             float2 dir = float2(cos(angle),sin(angle));
             float3 tangent = float3(dir.x,-dir.y,0);
             tangent = normalize(tangent - v * dot(v,tangent));
@@ -72,11 +76,11 @@ float2 fragment_main(VertexOutput input) : SV_Target0 {
                 float limitCos = -axis.y * side;
                 float horizon = limitCos;
                 [unroll] for (int j = 0; j < 3; ++j) {
-                    float t = (j + 0.55 + noise * 0.45) / 3.0;
+                    float t = (j + 0.55 + jitter * 0.45) / 3.0;
                     // Keep the first tap close to the receiver even when a large
                     // projected radius would skip over millimetre-scale joints.
                     float reach = pixels * t * t;
-                    if (j == 0) reach = min(reach, 1.0 + noise);
+                    if (j == 0) reach = min(reach, 1.0 + jitter);
                     float2 offset = round(dir * side * max(1.0, reach));
                     float2 coord = uv + offset / extent;
                     float z = sourceMap.SampleLevel(sourceSampler, coord, 0).w;

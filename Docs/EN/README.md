@@ -327,7 +327,8 @@ WorldDemo instead of enlarging a 2048-tile edge with filtering.
 Sun shadows use percentage-closer soft shadows through
 `Shadow.sun().softness`: eight depth taps estimate the nearest blockers, then a
 16-tap Poisson PCF adapts the penumbra to their separation from the receiver.
-Comparison taps retain GPU bilinear depth filtering. Setting
+All 16 bilinear comparisons run even when the eight depth taps agree.
+This keeps the edge of a magnified penumbra continuous. Setting
 `sun.shadow.softness` to zero selects one bilinear comparison.
 
 Adjacent sun cascades overlap by eight percent and blend across that shared
@@ -583,7 +584,9 @@ shadows at unchanged receiver depth can linger briefly.
 
 `AmbientOcclusion.horizons` replaces the SSAO spiral with two perpendicular
 slices of six samples each. It integrates the cosine between visible horizons
-and keeps the bilateral filter. Both options default to false.
+and keeps the bilateral filter. Rotating the slices over a quarter turn
+and varying the sample distances independently reduces crosshatching
+along contact edges. Both options default to false.
 
 ## Baked indirect lighting
 
