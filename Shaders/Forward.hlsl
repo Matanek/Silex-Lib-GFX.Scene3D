@@ -107,7 +107,9 @@ struct VertexOutput {
     float2 uv : TEXCOORD2;
     float4 color : COLOR0;
     float4 position : SV_Position;
-    float3 screen : TEXCOORD3;
+    // Preserve projected XY for arbitrary offscreen viewports. The rasterizer
+    // already supplies reciprocal clip W at the pixel centre, also under MSAA.
+    float2 screen : TEXCOORD3;
 };
 
 VertexOutput vertex_main(VertexInput input) {
@@ -120,7 +122,7 @@ VertexOutput vertex_main(VertexInput input) {
     ));
     const float4 world = mul(model, float4(input.position, 1.0));
     output.position = mul(viewProjection, world);
-    output.screen = float3(output.position.xy * float2(0.5, -0.5) + output.position.w * 0.5, output.position.w);
+    output.screen = output.position.xy * float2(0.5, -0.5) + output.position.w * 0.5;
     output.worldPosition = world.xyz;
     output.worldNormal = normalize(mul((float3x3)model, input.normal));
     output.uv = input.uv;
@@ -1113,9 +1115,9 @@ float4 ray_main(RayVertex input) : SV_Target0 {
 float2 reconstruct_rays(VertexOutput input) {
     uint w, h;
     ambientMap.GetDimensions(w, h);
-    float depth = input.screen.z;
+    float depth = rcp(input.position.w);
     float2 extent = float2(w, h);
-    float2 pixel = input.screen.xy / depth * extent - 0.5;
+    float2 pixel = input.screen * input.position.w * extent - 0.5;
     float2 f = frac(pixel);
     float3 sum = 0.0;
     [unroll] for (int i = 0; i < 4; ++i) {
@@ -1162,8 +1164,8 @@ float3 tone_map(float3 color) {
 
 // Reject samples across silhouettes when upsampling the half-size buffer.
 float ambient_visibility(VertexOutput input) {
-    const float2 uv = input.screen.xy / input.screen.z;
-    const float depth = input.screen.z;
+    const float2 uv = input.screen * input.position.w;
+    const float depth = rcp(input.position.w);
     const float2 sampleAO = ambientMap.SampleLevel(ambientSampler, uv, 0).rg;
     const float agreement = saturate(1.0 - abs(sampleAO.y - depth) / max(depth * 0.03, 0.025));
     return 1.0 - sampleAO.x * agreement;

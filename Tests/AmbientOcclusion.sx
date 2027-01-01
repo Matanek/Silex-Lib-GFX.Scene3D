@@ -143,13 +143,22 @@ test "screen occlusion darkens nearby geometry and toggles off without residue" 
 
 test "horizon integration retains a contact across camera distances" { check_occlusion(true) }
 
-func check_occlusion(horizons:bool) {
+test "MSAA resolves screen occlusion at an odd HDR height below output resolution" {
+    check_occlusion(true, true)
+}
+
+func check_occlusion(horizons:bool, msaa:bool = false) {
     var application = Application()
     application.add_plugin(WindowPlugin(WindowPlugin.Settings()
         ..width = 128 ..height = 128 ..hidden = true))
     application.add_plugin(Rendering.Plugin(Rendering.Plugin.Settings(
         antialiasing:Rendering.Antialiasing.none, presentation:false)))
-    application.add_plugin(Scene3D.Plugin())
+    if msaa {
+        application.add_plugin(Scene3D.Plugin(hdr:true, hdr_samples:GPU.Samples.four,
+            hdr_max_height:97, depth_prepass:true))
+    } else {
+        application.add_plugin(Scene3D.Plugin())
+    }
     application.add_resource(Probe())
     application.add_resource(Scene3D.AmbientOcclusion(horizons:horizons))
     application.add_system(Application.Schedule.startup, create_scene)

@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Reuse rasterized reciprocal clip W for Forward occlusion and sunlight reconstruction, saving one interpolated component while preserving offscreen viewport mapping and MSAA coverage.
+
 - Resolve depth-guided sunlight before the Forward light loop and sample temporal history once per pixel when the view-projection matrix is unchanged.
 
 - Optimized projected PCSS shadows by sharing blocker coordinates and using hardware edge clamping for full-atlas projections.
