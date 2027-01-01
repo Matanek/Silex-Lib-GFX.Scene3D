@@ -540,6 +540,11 @@ d’échantillons que la scène pour les normales et la profondeur à
 demi-résolution. Un câble ou un chanfrein qui ne couvre qu’une partie
 du pixel contribue ainsi à l’ombre. Le moteur tient compte de la longueur
 de la normale moyenne pour préserver l’ombre entre deux faces.
+Sur une face vue presque de profil, le centre du pixel peut tomber hors
+du triangle. Lorsque l’écart de profondeur approche la tolérance du filtre,
+le moteur utilise progressivement la profondeur d’un point couvert par
+le triangle. Il conserve les positions au centre des pixels pour calculer
+les normales.
 Cette passe nécessite une cible multisample supplémentaire. Avec la
 reconstruction temporelle à résolution supérieure, la géométrie conserve
 un seul échantillon par pixel.

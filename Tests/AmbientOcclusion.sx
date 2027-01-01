@@ -320,7 +320,48 @@ func inspect_thin_contact(world:&ECS.World, device:@GPU.Device, surface:@GPU.Sur
     probe.frame++
 }
 
-test "HDR MSAA keeps a thin horizon blocker between half-resolution texel centres" {
+struct RibProbe {
+    var frame:int = 0
+    var darkest:int = 0
+    var lightest:int = 0
+}
+
+func inspect_rib(world:&ECS.World, device:@GPU.Device, surface:@GPU.Surface,
+    renderer:@Renderer, probe:&RibProbe, controller:&Application.Controller) {
+    let pixels = read_scene(device,surface,renderer)
+    var darkness = 0
+    var y = 44
+    while y < 84 {
+        var x = 56
+        while x < 92 {
+            darkness += 255 - (pixels[(y*128+x)*4] as int)
+            x++
+        }
+        y++
+    }
+    // Discard the initial centred view. Sweep one half-resolution texel
+    // in 16 steps. The side of the strip covers only part of a pixel.
+    if probe.frame > 0 {
+        if darkness > probe.darkest { probe.darkest = darkness }
+        if probe.frame == 1 || darkness < probe.lightest { probe.lightest = darkness }
+    }
+    if probe.frame == 17 {
+        assert(probe.lightest > 0 && probe.darkest * 2 < probe.lightest * 3)
+        controller.stop()
+        return
+    }
+    let camera_x = -0.15 - (probe.frame as float) * 0.00390625
+    for entity in world.entities() {
+        if world.has<Scene3D.Camera>(entity) {
+            world.update<Scene3D.Transform>(entity, func(t:&Scene3D.Transform) {
+                t.position.x = camera_x
+            })
+        }
+    }
+    probe.frame++
+}
+
+func check_thin_contact(grazing:bool) {
     var application = Application()
     application.add_plugin(WindowPlugin(WindowPlugin.Settings()
         ..width = 128 ..height = 128 ..hidden = true))
@@ -330,6 +371,19 @@ test "HDR MSAA keeps a thin horizon blocker between half-resolution texel centre
     application.add_resource(Probe())
     application.add_resource(Scene3D.AmbientOcclusion(enabled:true,horizons:true,visualize:true))
     application.add_system(Application.Schedule.startup,create_thin_contact)
-    application.add_after_system(Application.Schedule.render,inspect_thin_contact)
+    if grazing {
+        application.add_resource(RibProbe())
+        application.add_after_system(Application.Schedule.render,inspect_rib)
+    } else {
+        application.add_after_system(Application.Schedule.render,inspect_thin_contact)
+    }
     assert(application.run() == 0)
+}
+
+test "HDR MSAA keeps a thin horizon blocker between half-resolution texel centres" {
+    check_thin_contact(false)
+}
+
+test "HDR MSAA stabilizes a thin rib seen nearly edge on" {
+    check_thin_contact(true)
 }

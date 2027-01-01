@@ -593,6 +593,10 @@ In HDR with MSAA, horizon occlusion uses the scene sample count for
 half-resolution normals and depth. A cable or bevel covering only part
 of a pixel can therefore contribute to the shadow. The renderer uses
 the length of the averaged normal to preserve shading at creases.
+On a face seen nearly edge on, the pixel centre can fall outside the
+triangle. As the depth difference approaches the filter tolerance, the
+renderer blends towards the depth at a covered point on the triangle.
+It keeps pixel-centre positions for normal calculations.
 This pass requires an additional multisampled target. With temporal
 upscaling, the geometry pass keeps one sample per pixel.
 
