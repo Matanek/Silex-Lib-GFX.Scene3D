@@ -1,3 +1,5 @@
+use GFX.Scene3D.Geometry.Spatial.partition
+use GFX.Scene3D.Geometry.Spatial
 use GFX.Scene3D.Geometry.Vertex as Vertex
 use STD.Math
 
@@ -18,6 +20,12 @@ public struct Mesh {
     func triangle_count() int { return self.current_indices.count() / 3 }
     func is_empty() bool {
         return self.current_vertices.count() == 0 || self.current_indices.count() == 0
+    }
+
+    // Opt in only for static geometry whose draw order is immaterial.
+    func spatially_grouped() Mesh {
+        if self.index_count() < 2*Spatial.section_indices() { return self }
+        return Mesh(self.current_vertices, Spatial.grouped(partition(self.current_vertices,self.current_indices),self.current_indices))
     }
 
     func translated(offset:Math.Vec3) Mesh {

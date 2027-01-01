@@ -1,43 +1,10 @@
 use STD.Math
-use GFX.Scene3D.Geometry
-
-package struct Bounds {
-    let center:Math.Vec3
-    let extent:Math.Vec3
-
-    func support(p:Math.Vec4) float {
-        return Math.abs(p.x)*self.extent.x + Math.abs(p.y)*self.extent.y + Math.abs(p.z)*self.extent.z
-    }
-}
+use GFX.Scene3D.Geometry.Spatial.Bounds
+use GFX.Scene3D.Geometry.Spatial.section_indices
 
 package struct Span {
     let first:int
     let count:int
-}
-
-local func section_indices() int { return 192*3 }
-
-// Preserve the original index order and all vertex attributes.
-package func partition(mesh:@Geometry.Mesh) Bounds[] {
-    var result:Bounds[] = []
-    if mesh.index_count() < 2*section_indices() { return result }
-    let vertices = mesh.vertices()
-    let indices = mesh.indices()
-    var i = 0
-    while i < mesh.index_count() {
-        var low = vertices[indices[i] as int].position
-        var high = low
-        var end = i+section_indices()
-        if end > mesh.index_count() { end = mesh.index_count() }
-        while i < end {
-            let p = vertices[indices[i] as int].position
-            low = low.minimum(p)
-            high = high.maximum(p)
-            i++
-        }
-        result.append(Bounds(center:low.add(high).multiply(0.5), extent:high.subtract(low).multiply(0.5)))
-    }
-    return result
 }
 
 // Slopes of the four edges of an inset opaque rectangle from the eye.
@@ -68,6 +35,8 @@ struct Silhouette {
 }
 
 public class OcclusionCulling {
+    // Bridge short interior gaps to save a draw. Leading and trailing gaps stay culled.
+    var merge_gap_triangles:int = 0
     private var boxes:Bounds[] = []
     private var faces:Silhouette[] = []
     private var planes:Math.Vec4[] = []
@@ -133,17 +102,32 @@ public class OcclusionCulling {
 
     package func select(sections:@Bounds[], count:int, runs:&Span[]) {
         runs.clear()
-        var start = 0
+        var start = -1
+        var last = 0
+        var outside = self.outside
+        var hidden = self.hidden
         var i = 0
         for b in sections {
             var end = i+section_indices()
             if end > count { end = count }
-            if !self.visible(b,(end-i)/3) {
-                if i > start { runs.append(Span(first:start,count:i-start)) }
-                start = end
+            if self.visible(b,(end-i)/3) {
+                if start < 0 { start = i }
+                elif last < i {
+                    if (i-last)/3 <= self.merge_gap_triangles {
+                        // This gap is submitted after all, so undo its rejection counts.
+                        self.outside = outside
+                        self.hidden = hidden
+                    } else {
+                        runs.append(Span(first:start,count:last-start))
+                        start = i
+                    }
+                }
+                last = end
+                outside = self.outside
+                hidden = self.hidden
             }
             i = end
         }
-        if count > start { runs.append(Span(first:start,count:count-start)) }
+        if start >= 0 { runs.append(Span(first:start,count:last-start)) }
     }
 }

@@ -609,6 +609,21 @@ Les ombres et les sondes conservent leurs propres tests de visibilité.
 préparation, une fois par plage, même si plusieurs passes la réutilisent.
 Mesurez aussi les appels de dessin et le temps par image sur votre parcours.
 
+Pour les maillages statiques opaques, appelez `mesh.spatially_grouped()` une
+fois avant l’ajout au catalogue. Le maillage retourné garde les sommets et
+réordonne les plages complètes de 192 triangles par étendue et proximité
+spatiale (ordre de Morton). Une plage finale incomplète reste en place.
+Les sommets de chaque triangle gardent leur ordre. Le maillage source reste
+intact. Évitez cette opération si l’ordre des triangles compte, par exemple
+pour des surfaces transparentes, des faces superposées ou des identifiants
+de triangles utilisés par l’application.
+
+Avec `visibility.merge_gap_triangles = 192`, deux plages visibles séparées
+par une seule plage rejetée partagent un appel. Le GPU reçoit aussi la plage
+intermédiaire, qui disparaît des compteurs de rejet. Les plages masquées aux
+extrémités restent écartées. Cette option indépendante vaut zéro par défaut.
+Comparez le coût des triangles supplémentaires aux appels économisés.
+
 ## Limiter l’avance du CPU
 
 Avec `Scene3D.Plugin(hdr:true, limit_render_ahead:true)`, le moteur demande une

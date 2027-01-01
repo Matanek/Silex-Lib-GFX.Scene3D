@@ -659,6 +659,19 @@ own visibility tests. `frustum_triangles()` and `occluded_triangles()` count
 rejections during the last preparation, once per range across all passes.
 Measure draw calls and frame times along your route as well.
 
+For static opaque meshes, call `mesh.spatially_grouped()` once before adding
+the result to the catalog. The returned mesh keeps the vertices and reorders
+complete 192-triangle ranges by extent and proximity (Morton order). A partial
+tail stays in place. Winding and the source mesh are preserved. Avoid this
+operation when triangle order matters, for example with transparent surfaces,
+overlapping coplanar faces or application references to triangle IDs.
+
+With `visibility.merge_gap_triangles = 192`, two visible ranges separated by
+one rejected range share a draw. The GPU also receives the intervening range,
+which no longer contributes to rejection counts. Leading and trailing hidden
+ranges remain culled. This independent option defaults to zero. Compare the
+cost of the extra triangles with the savings in draw calls.
+
 ## Limit CPU render ahead
 
 With `Scene3D.Plugin(hdr:true, limit_render_ahead:true)`, the renderer requests

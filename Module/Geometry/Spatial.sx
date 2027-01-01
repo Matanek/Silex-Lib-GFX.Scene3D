@@ -1,0 +1,95 @@
+use GFX.Scene3D.Geometry.Vertex
+use STD.Math
+
+package struct Bounds {
+    let center:Math.Vec3
+    let extent:Math.Vec3
+
+    func support(p:Math.Vec4) float {
+        return Math.abs(p.x)*self.extent.x + Math.abs(p.y)*self.extent.y + Math.abs(p.z)*self.extent.z
+    }
+}
+
+package func section_indices() int { return 192*3 }
+
+// Preserve the original index order and all vertex attributes.
+package func partition(vertices:@Vertex[], indices:@uint32[]) Bounds[] {
+    var result:Bounds[] = []
+    if indices.count() < 2*section_indices() { return result }
+    var i = 0
+    while i < indices.count() {
+        var low = vertices[indices[i] as int].position
+        var high = low
+        var end = i+section_indices()
+        if end > indices.count() { end = indices.count() }
+        while i < end {
+            let p = vertices[indices[i] as int].position
+            low = low.minimum(p)
+            high = high.maximum(p)
+            i++
+        }
+        result.append(Bounds(center:low.add(high).multiply(0.5), extent:high.subtract(low).multiply(0.5)))
+    }
+    return result
+}
+
+// Three interleaved bits per axis. The upper bucket separates ranges
+// spanning several cells from compact details in the same neighborhood.
+local func spread(value:float) int {
+    let n = Math.floor(Math.clamp(value,0.0,7.0)) as int
+    return n%2 + (n/2)%2*8 + (n/4)*64
+}
+
+local func longest(v:Math.Vec3) float { return Math.max(v.x,Math.max(v.y,v.z)) }
+
+// Sort whole culling ranges. Leave the incomplete tail at the end so the
+// renderer tests exactly the same bounds after regrouping.
+package func grouped(sections:@Bounds[], indices:uint32[]) uint32[] {
+    let stride = section_indices()
+    let count = indices.count()/stride
+    if count < 2 { return indices }
+    var low = sections[0].center
+    var high = low
+    var i = 1
+    while i < count {
+        low = low.minimum(sections[i].center)
+        high = high.maximum(sections[i].center)
+        i++
+    }
+    let width = longest(high.subtract(low))
+    if width <= 0.000001 { return indices }
+    let scale = 8.0/width
+    var offsets:int[] = []
+    while offsets.count() < 1024 { offsets.append(0) }
+    var cells:int[] = []
+    i = 0
+    while i < count {
+        let p = sections[i].center.subtract(low).multiply(scale)
+        var cell = spread(p.x)+2*spread(p.y)+4*spread(p.z)
+        if longest(sections[i].extent)*scale > 1.0 { cell += 512 }
+        cells.append(cell)
+        offsets[cell] += stride
+        i++
+    }
+    var cursor = 0
+    i = 0
+    while i < offsets.count() {
+        let length = offsets[i]
+        offsets[i] = cursor
+        cursor += length
+        i++
+    }
+    var result = indices
+    i = 0
+    for cell in cells {
+        var target = offsets[cell]
+        let end = i+stride
+        while i < end {
+            result[target] = indices[i]
+            target++
+            i++
+        }
+        offsets[cell] = target
+    }
+    return result
+}

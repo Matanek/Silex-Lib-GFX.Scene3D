@@ -1,0 +1,46 @@
+use GFX.Scene3D.Geometry
+use GFX.Scene3D.Geometry.Vertex
+use STD.Math
+
+test "spatial grouping keeps winding, stable cell order and the original mesh" {
+    var vertices:Vertex[] = []
+    var indices:uint32[] = []
+    var i = 0
+    while i < 385 {
+        var x = 10.0
+        if i >= 192 { x = -10.0 }
+        let base = vertices.count() as uint32
+        vertices.append(Vertex(position:Math.Vec3(x,0.0,0.0)))
+        vertices.append(Vertex(position:Math.Vec3(x,0.0,1.0)))
+        vertices.append(Vertex(position:Math.Vec3(x,1.0,0.0)))
+        indices.append(base)
+        indices.append(base+2)
+        indices.append(base+1)
+        i++
+    }
+    let source = Geometry.Mesh(vertices,indices)
+    let mesh = source.spatially_grouped()
+    let sorted = mesh.indices()
+    assert(mesh.vertex_count() == source.vertex_count() && mesh.triangle_count() == 385)
+    assert(source.indices()[0] == 0)
+    i = 0
+    while i < 385 {
+        var original = i+192
+        if i >= 192 { original = i-192 }
+        if i == 384 { original = i }
+        var corner = 0
+        while corner < 3 {
+            assert(sorted[3*i+corner] == indices[3*original+corner])
+            corner++
+        }
+        i++
+    }
+}
+
+test "empty and coincident geometry keep their original indices" {
+    assert(Geometry.Mesh().spatially_grouped().is_empty())
+    var indices:uint32[] = []
+    while indices.count() < 1152 { indices.append(1 as uint32); indices.append(0 as uint32); indices.append(1 as uint32) }
+    let mesh = Geometry.Mesh([Vertex(),Vertex()],indices).spatially_grouped()
+    assert(mesh.index_count() == 1152 && mesh.indices()[0] == 1 && mesh.indices()[1] == 0)
+}

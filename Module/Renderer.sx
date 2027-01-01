@@ -1,6 +1,6 @@
 use GFX.Scene3D.OcclusionCulling.OcclusionCulling
-use GFX.Scene3D.OcclusionCulling.Bounds
-use GFX.Scene3D.OcclusionCulling.partition
+use GFX.Scene3D.Geometry.Spatial.Bounds
+use GFX.Scene3D.Geometry.Spatial.partition
 use GFX.Scene3D.PassProfile.PassProfile
 use GFX.Scene3D.Prefilter
 use STD.Time.Clock
@@ -2561,7 +2561,7 @@ package class Renderer {
         if cache.revision == revision { return }
         self.cached_batch_count = -1
         let mesh = catalog.snapshot(handle)
-        if self.culling != null { cache.sections = partition(mesh) }
+        if self.culling != null { cache.sections = partition(mesh.vertices(),mesh.indices()) }
         cache.local_radius = geometry_radius(mesh)
         let vertex_count = mesh.vertex_count() * 48
         let index_count = mesh.index_count() * 4

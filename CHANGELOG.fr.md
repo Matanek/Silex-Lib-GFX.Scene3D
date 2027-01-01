@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Ajout de `Mesh.spatially_grouped()` pour les maillages statiques et de `OcclusionCulling.merge_gap_triangles` pour réduire les appels de dessin.
+
 - Ajout de `OcclusionCulling` pour filtrer les plages de triangles hors champ ou occultées par des volumes opaques déclarés.
 
 - Ajout de l’option `limit_render_ahead` pour limiter l’avance du CPU sur le GPU pendant le rendu HDR avec cartes écran.

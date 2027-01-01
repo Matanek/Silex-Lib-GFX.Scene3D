@@ -1,5 +1,5 @@
 use GFX.Scene3D.OcclusionCulling
-use GFX.Scene3D.OcclusionCulling.Bounds
+use GFX.Scene3D.Geometry.Spatial.Bounds
 use GFX.Scene3D.OcclusionCulling.Span
 use STD.Math
 
@@ -40,4 +40,20 @@ test "preserve order, merge adjacent ranges and retain the tail" {
     view.prepare(Math.Mat4.identity(),Math.Vec3(),true)
     view.select(sections,2310,runs)
     assert(runs[0].count == 1728 && view.occluded_triangles() == 0)
+}
+
+test "merge only short interior gaps and count only actual rejections" {
+    var view = OcclusionCulling()..merge_gap_triangles = 192
+    view.prepare(Math.Mat4.identity(),Math.Vec3(),true)
+    let off = target(2.0,0.5)
+    let on = target(0.0,0.5)
+    let sections:Bounds[] = [off,on,off,on,off,off,on,off]
+    var runs:Span[] = []
+    view.select(sections,7*576+6,runs)
+    assert(runs.count() == 2)
+    assert(runs[0].first == 576 && runs[0].count == 1728)
+    assert(runs[1].first == 3456 && runs[1].count == 576)
+    assert(view.frustum_triangles() == 578)
+    view.select([off,off],1152,runs)
+    assert(runs.is_empty())
 }
