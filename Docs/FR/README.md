@@ -542,6 +542,11 @@ de chaque échantillon et réduit le poids de l’historique si l’occlusion ch
 fortement. Modifier les réglages d’occlusion réinitialise cet historique
 commun. Ce traitement ne filtre pas la couleur finale.
 
+Avec les rayons à demi-résolution, le moteur normalise les poids de
+l’occlusion lors du retour à pleine résolution. Si la somme des poids
+validés par la profondeur tombe sous 0,5, il atténue progressivement
+l’occlusion pour éviter de prolonger une ombre au-delà d’un contour.
+
 ## Éclairage indirect précalculé
 
 Affectez à `Skybox.irradiance` un `Scene3D.IrradianceVolume` pour éclairer

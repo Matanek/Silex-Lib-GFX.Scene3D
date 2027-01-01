@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Correction d’un saut d’éclairage dans le shader PBR spécialisé avec une sonde locale et des rayons solaires à demi-résolution.
+- Meilleure conservation de l’occlusion ambiante sur les surfaces inclinées lors de la reconstruction à pleine résolution.
+
 - Réduction du scintillement des chanfreins et des contacts au sol par pondération des échantillons d’horizon et réutilisation de l’occlusion ambiante avec les rayons solaires temporels.
 
 - Réduction du scintillement des traits fins et des ombres de contact lorsque la netteté HDR est active.

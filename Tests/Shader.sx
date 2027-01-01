@@ -47,4 +47,7 @@ test "compile mapped PBR with screen lighting and local reflections" {
 test "compile mapped PBR with packed ORM and a single sun probe" {
     let program = GPU.ShaderProgram.hlsl(file:"../Shaders/Forward.hlsl", fragment:"sun_probe_main")
     assert(program.layout().fragment.entry == "sun_probe_main")
+    // t6 irradiance, t7 reduced rays and t8 local reflection must keep
+    // their indices even when this is the first visible draw.
+    assert(program.layout().fragment.samplers == 9)
 }

@@ -1138,7 +1138,7 @@ float2 reconstruct_rays(VertexOutput input, out float visibility) {
     float2 pixel = input.screen * input.position.w * extent - 0.5;
     float2 f = frac(pixel);
     float3 sum = 0.0;
-    visibility = 1.0;
+    float blocked = 0.0;
     [unroll] for (int i = 0; i < 4; ++i) {
         float2 offset = float2(i & 1, i >> 1);
         float2 uv = (floor(pixel) + offset + 0.5) / extent;
@@ -1149,8 +1149,12 @@ float2 reconstruct_rays(VertexOutput input, out float visibility) {
         sum += float3(tap.ba, 1.0) * weight;
         // Reject unrelated depths before interpolation. A silhouette
         // must not invalidate the other three visibility samples.
-        visibility -= tap.r * weight;
+        blocked += tap.r * weight;
     }
+    // A tilted receiver loses some depth support even on a continuous
+    // surface. Normalize that footprint, but fade isolated silhouette taps
+    // instead of letting one weak match carry the entire pixel.
+    visibility = 1.0 - blocked / max(0.5, sum.z);
     return sum.z > 0.001 ? sum.xy / sum.z : float2(-1.0,0.0);
 }
 
@@ -1286,8 +1290,10 @@ float4 shade_surface(VertexOutput input, bool frontFace, bool allowClip, bool ss
         occlusionTransform,
         textureRotationsA.w
     );
+    // Keep t4 and t5 in the reflected sampler layout even for sun_probe_main.
+    // Packed ORM and absent emission skip both reads via draw-uniform flags.
     float sampledOcclusion = 1.0;
-    [branch] if (sunProbe || finish.w > 0.5) sampledOcclusion = sampledMetallicRoughness.r;
+    [branch] if (finish.w > 0.5) sampledOcclusion = sampledMetallicRoughness.r;
     else if (flags & 32u) sampledOcclusion = occlusionMap.Sample(
         occlusionSampler,
         occlusionUv
@@ -1436,7 +1442,7 @@ float4 shade_surface(VertexOutput input, bool frontFace, bool allowClip, bool ss
         textureRotationsB.x
     );
     float3 sampledEmission = 1.0;
-    [branch] if (!sunProbe && (flags & 64u)) sampledEmission = emissionMap.Sample(emissionSampler, emissionUv).rgb;
+    [branch] if (flags & 64u) sampledEmission = emissionMap.Sample(emissionSampler, emissionUv).rgb;
     color += materialEmission.rgb * sampledEmission * materialSurface.w;
     float haze = environmentHorizonGlowColor.a;
     if (environmentSunShape.z > 0.5 && haze > 0.0) {

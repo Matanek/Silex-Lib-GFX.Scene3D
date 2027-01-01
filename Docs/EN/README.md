@@ -596,6 +596,11 @@ the history weight when occlusion changes sharply. Changing ambient
 occlusion settings resets the shared history. This does not filter the
 final colour.
 
+With half-resolution rays, the renderer normalizes occlusion weights
+during full-resolution reconstruction. When the depth-tested weights
+sum to less than 0.5, it fades occlusion to avoid extending shadows
+past a silhouette.
+
 ## Baked indirect lighting
 
 Assign a `Scene3D.IrradianceVolume` to `Skybox.irradiance` for diffuse lighting.

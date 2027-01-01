@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Fix lighting jumps in the specialized PBR shader with a local probe and half-resolution sun rays.
+- Preserve more ambient occlusion on sloping surfaces during full-resolution reconstruction.
+
 - Reduce shimmer on bevels and ground contacts by weighting horizon samples and reusing ambient occlusion with temporal sun rays.
 
 - Reduce shimmer on fine lines and contact shadows when HDR sharpening is enabled.
