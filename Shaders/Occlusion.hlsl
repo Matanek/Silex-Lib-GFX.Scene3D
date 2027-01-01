@@ -90,8 +90,12 @@ float2 fragment_main(VertexOutput input) : SV_Target0 {
                     float c = (dot(delta,v)-bias) * rsqrt(d2);
                     // Quantized offsets leave the analytic slice. Reject points
                     // on or behind the actual tangent plane before integrating.
-                    if (dot(delta,normal) > bias && z > 0 && all(coord >= 0) && all(coord < 1))
-                        horizon = max(horizon,lerp(c,limitCos,saturate(d2/(radius*radius))));
+                    // A quantized depth step must not switch an entire slice
+                    // on and off as a bevel crosses a half-resolution pixel.
+                    float above = dot(delta,normal);
+                    float confidence = smoothstep(bias, bias + max(bias, depth * units.x), above);
+                    if (z > 0 && all(coord >= 0) && all(coord < 1))
+                        horizon = max(horizon,lerp(limitCos,c,confidence * saturate(1.0-d2/(radius*radius))));
                 }
                 visible += weight * arc(horizon,axis.x,axis.y * side);
             }

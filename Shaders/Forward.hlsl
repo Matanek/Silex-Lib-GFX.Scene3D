@@ -1072,14 +1072,14 @@ float4 ray_main(RayVertex input) : SV_Target0 {
     float3 ray = input.world.xyz - cameraPosition.xyz * input.world.w;
     float3 world = cameraPosition.xyz + depth * ray;
     float historyWeight = 0.0;
-    float priorScattering = 0.0;
+    float2 priorEffects = 0.0; // ambient occlusion and scattering
     // Identical projections map each pixel to its own texel centre. Still
     // reject changed depths when objects move under a stationary camera.
     [branch] if (toneMappingComparison.y > 0.5) {
-        float2 old = metallicRoughnessMap.SampleLevel(metallicRoughnessSampler, uv, 0).gb;
-        float support = saturate(1.0 - abs(old.x - depth) / max(0.025, depth * 0.012));
-        priorScattering = old.y;
-        historyWeight = old.x > 0.0 ? toneMappingSettings.z * saturate(support * 1.1) : 0.0;
+        float3 previous = metallicRoughnessMap.SampleLevel(metallicRoughnessSampler, uv, 0).rgb;
+        float support = saturate(1.0 - abs(previous.g - depth) / max(0.025, depth * 0.012));
+        priorEffects = previous.rb;
+        historyWeight = previous.g > 0.0 ? toneMappingSettings.z * saturate(support * 1.1) : 0.0;
     } else if (toneMappingSettings.z > 0.0) {
         // Previous view-projection columns occupy the unused material transforms.
         float4 clip = albedoTransform * world.x + normalTransform * world.y +
@@ -1095,16 +1095,24 @@ float4 ray_main(RayVertex input) : SV_Target0 {
             [unroll] for (int i = 0; i < 4; ++i) {
                 float2 corner = float2(i & 1, i >> 1);
                 float2 coord = (floor(p) + corner + 0.5) / extent;
-                float2 old = metallicRoughnessMap.SampleLevel(metallicRoughnessSampler, coord, 0).gb;
+                float3 previous = metallicRoughnessMap.SampleLevel(metallicRoughnessSampler, coord, 0).rgb;
                 float2 spatial = lerp(1.0 - f, f, corner);
-                float valid = saturate(1.0 - abs(old.x - clip.w) / max(0.025, clip.w * 0.012));
-                float weight = old.x > 0.0 ? spatial.x * spatial.y * valid : 0.0;
-                priorScattering += old.y * weight;
+                float valid = saturate(1.0 - abs(previous.g - clip.w) / max(0.025, clip.w * 0.012));
+                float weight = previous.g > 0.0 ? spatial.x * spatial.y * valid : 0.0;
+                priorEffects += previous.rb * weight;
                 support += weight;
             }
-            priorScattering /= max(support, 1e-5);
+            priorEffects /= max(support, 1e-5);
             historyWeight = toneMappingSettings.z * saturate(support * 1.1);
         }
+    }
+    // A moving camera changes the half-resolution sampling pattern.
+    // Converge faster at rest and reject unrelated visibility at similar depths.
+    if (toneMappingSettings.y > 0.5) {
+        float change = priorEffects.x - ao;
+        float trust = 1.0 - smoothstep(0.18, 0.38, abs(change));
+        float weight = toneMappingComparison.y > 0.5 ? 0.5 * historyWeight : min(0.72, historyWeight);
+        ao += change * trust * weight;
     }
     // Spend fewer samples only where history covers most of the footprint.
     // Keep the entire camera-to-surface segment and its optical thickness.
@@ -1113,7 +1121,7 @@ float4 ray_main(RayVertex input) : SV_Target0 {
         budget = min(budget, toneMappingComparison.x);
     float scattering = sun_scattering((int)toneMappingSettings.x, world, -normalize(ray),
         input.position.xy, historyWeight > 0.0 ? toneMappingSettings.w : 0.0, budget);
-    scattering = lerp(scattering, priorScattering, historyWeight);
+    scattering = lerp(scattering, priorEffects.y, historyWeight);
     float contact = 0.0;
     [branch] if (materialSurface.w > 0.0)
         contact = sun_contact(surface,input.position.xy,float2(w,h));
@@ -1122,7 +1130,7 @@ float4 ray_main(RayVertex input) : SV_Target0 {
 
 // A bilinear footprint with independent depth rejection per tap. Leave
 // subpixel foreground geometry to the exact integrator if no tap survives.
-float2 reconstruct_rays(VertexOutput input) {
+float2 reconstruct_rays(VertexOutput input, out float visibility) {
     uint w, h;
     ambientMap.GetDimensions(w, h);
     float depth = rcp(input.position.w);
@@ -1130,14 +1138,18 @@ float2 reconstruct_rays(VertexOutput input) {
     float2 pixel = input.screen * input.position.w * extent - 0.5;
     float2 f = frac(pixel);
     float3 sum = 0.0;
+    visibility = 1.0;
     [unroll] for (int i = 0; i < 4; ++i) {
         float2 offset = float2(i & 1, i >> 1);
         float2 uv = (floor(pixel) + offset + 0.5) / extent;
-        float3 tap = ambientMap.SampleLevel(ambientSampler, uv, 0).gba;
+        float4 tap = ambientMap.SampleLevel(ambientSampler, uv, 0);
         float2 spatial = lerp(1.0 - f, f, offset);
-        float match = saturate(1.0 - abs(tap.x - depth) / max(depth * 0.025, 0.01));
-        float weight = tap.x > 0.0 ? spatial.x * spatial.y * match : 0.0;
-        sum += float3(tap.yz, 1.0) * weight;
+        float match = saturate(1.0 - abs(tap.g - depth) / max(depth * 0.025, 0.01));
+        float weight = tap.g > 0.0 ? spatial.x * spatial.y * match : 0.0;
+        sum += float3(tap.ba, 1.0) * weight;
+        // Reject unrelated depths before interpolation. A silhouette
+        // must not invalidate the other three visibility samples.
+        visibility -= tap.r * weight;
     }
     return sum.z > 0.001 ? sum.xy / sum.z : float2(-1.0,0.0);
 }
@@ -1335,9 +1347,11 @@ float4 shade_surface(VertexOutput input, bool frontFace, bool allowClip, bool ss
     // Resolve the combined screen map before entering the light loop.
     float2 reduced = float2(-1.0,0.0);
     if (ssao) {
-        occlusion *= ambient_visibility(input);
-        if ((flags >> 7) != 0u && materialSettings.x < 1.5)
-            reduced = reconstruct_rays(input);
+        if ((flags >> 7) != 0u && materialSettings.x < 1.5) {
+            float visibility;
+            reduced = reconstruct_rays(input, visibility);
+            occlusion *= visibility;
+        } else occlusion *= ambient_visibility(input);
     }
     const float3 reflectance = lerp(0.04, albedo, metallic);
     const float3 ambientMaterial = albedo * (1.0 - metallic) +

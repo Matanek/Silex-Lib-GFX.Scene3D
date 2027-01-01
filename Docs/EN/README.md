@@ -589,6 +589,13 @@ uses four orientations and four radial offsets. At constant depth the filter
 weights all four positions equally, reducing shimmer during camera motion.
 Both options default to false.
 
+Horizon samples near the tangent plane gain weight gradually.
+When half-resolution sun rays use temporal history, the renderer also
+reprojects ambient occlusion. It checks each sample’s depth and reduces
+the history weight when occlusion changes sharply. Changing ambient
+occlusion settings resets the shared history. This does not filter the
+final colour.
+
 ## Baked indirect lighting
 
 Assign a `Scene3D.IrradianceVolume` to `Skybox.irradiance` for diffuse lighting.

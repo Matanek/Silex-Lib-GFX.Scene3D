@@ -896,6 +896,11 @@ package class Renderer {
     }
 
     func set_ambient_occlusion(value:AmbientOcclusion) {
+        // Visibility and scattering share the same history texture.
+        if self.occlusion.enabled != value.enabled || self.occlusion.radius != value.radius ||
+            self.occlusion.strength != value.strength || self.occlusion.horizons != value.horizons {
+            self.ray_phase = 0
+        }
         self.occlusion = value
     }
 

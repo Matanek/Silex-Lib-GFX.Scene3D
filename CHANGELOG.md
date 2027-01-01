@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Reduce shimmer on bevels and ground contacts by weighting horizon samples and reusing ambient occlusion with temporal sun rays.
+
 - Reduce shimmer on fine lines and contact shadows when HDR sharpening is enabled.
 
 - Reduce horizon occlusion shimmer during camera motion by matching the sample pattern to the bilateral filter.

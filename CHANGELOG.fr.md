@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Réduction du scintillement des chanfreins et des contacts au sol par pondération des échantillons d’horizon et réutilisation de l’occlusion ambiante avec les rayons solaires temporels.
+
 - Réduction du scintillement des traits fins et des ombres de contact lorsque la netteté HDR est active.
 
 - Réduction du scintillement de l’occlusion par horizons en mouvement grâce à un échantillonnage adapté au filtre bilatéral.

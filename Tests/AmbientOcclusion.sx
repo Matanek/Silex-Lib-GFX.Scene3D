@@ -222,3 +222,56 @@ test "horizon visibility stays stable along a wall during a lateral camera move"
     application.add_after_system(Application.Schedule.render, inspect_motion)
     assert(application.run() == 0)
 }
+
+func create_combined_scene(world:&ECS.World, meshes:&Scene3D.Meshes) {
+    create_scene(world,meshes)
+    world.spawn(ECS.EntityRecipe()
+        ..with(Scene3D.Transform())
+        ..with(Scene3D.SunLight(direction:Math.Vec3(0.0,-1.0,0.0),intensity:0.1)
+            ..shadow_follows_camera = false))
+}
+
+func inspect_combined(world:&ECS.World, device:@GPU.Device, surface:@GPU.Surface,
+    renderer:@Renderer, ao:&Scene3D.AmbientOcclusion, probe:&Probe, controller:&Application.Controller) {
+    let pixels = read_scene(device,surface,renderer)
+    let edge = pixels[(64*128+84)*4] as int
+    if probe.frame == 0 {
+        probe.reference = edge
+        // Translate along the wall by one half-resolution texel.
+        for entity in world.entities() {
+            if world.has<Scene3D.Camera>(entity) {
+                world.update<Scene3D.Transform>(entity, func(t:&Scene3D.Transform) {
+                    t.position.z += 0.0625
+                })
+            }
+        }
+    } elif probe.frame == 1 {
+        assert(Math.abs(edge-probe.reference) < 8)
+        ao.enabled = false
+    } elif probe.frame == 2 {
+        assert(edge > probe.reference+3)
+        ao.enabled = true
+    } else {
+        // The disabled frame contains zero occlusion at the same depth.
+        // Re-enabling must recover the contact immediately.
+        assert(Math.abs(edge-probe.reference) < 4)
+        controller.stop()
+    }
+    probe.frame++
+}
+
+test "temporal sun rays retain moving horizon contacts and discard disabled visibility" {
+    var application = Application()
+    application.add_plugin(WindowPlugin(WindowPlugin.Settings()
+        ..width = 128 ..height = 128 ..hidden = true))
+    application.add_plugin(Rendering.Plugin(Rendering.Plugin.Settings(
+        antialiasing:Rendering.Antialiasing.none,presentation:false)))
+    application.add_plugin(Scene3D.Plugin(hdr:true,hdr_samples:GPU.Samples.four))
+    application.add_resource(Probe())
+    application.add_resource(Scene3D.AmbientOcclusion(enabled:true,horizons:true,strength:1.75))
+    application.add_resource(Scene3D.Skybox.procedural(Scene3D.ProceduralSky.afternoon())
+        ..sun_scattering = 0.001 ..sun_ray_half_resolution = true ..sun_ray_temporal = true)
+    application.add_system(Application.Schedule.startup,create_combined_scene)
+    application.add_after_system(Application.Schedule.render,inspect_combined)
+    assert(application.run() == 0)
+}

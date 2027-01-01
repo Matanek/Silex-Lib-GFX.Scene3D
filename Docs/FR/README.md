@@ -535,6 +535,13 @@ aux quatre positions, ce qui réduit le scintillement lors des déplacements.
 Les deux options sont
 désactivées par défaut.
 
+Le calcul pondère progressivement les échantillons proches du plan tangent.
+Lorsque les rayons solaires à demi-résolution utilisent un historique temporel,
+le moteur reprojette aussi l’occlusion ambiante. Il vérifie la profondeur
+de chaque échantillon et réduit le poids de l’historique si l’occlusion change
+fortement. Modifier les réglages d’occlusion réinitialise cet historique
+commun. Ce traitement ne filtre pas la couleur finale.
+
 ## Éclairage indirect précalculé
 
 Affectez à `Skybox.irradiance` un `Scene3D.IrradianceVolume` pour éclairer
