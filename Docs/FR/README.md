@@ -589,6 +589,26 @@ ambiante atténue ce rebond diffus sur les surfaces non métalliques.
 Les objets qui masquent le soleil sur le sol participent au calcul.
 Le trajet du sol vers la surface ne fait pas l’objet d’un test de visibilité.
 
+## Profilage par passe
+
+Créez un objet `Scene3D.PassProfile()` et passez-le au plugin avec
+`Scene3D.Plugin(hdr:true, pass_profile:profile)`. Après la chauffe, appelez
+`profile.reset()`. Chaque entrée de `profile.timings()` donne le nom de la
+passe, son nombre d’exécutions `samples`, son cumul `total_ms` et son maximum
+`peak_ms`. Divisez le cumul par le nombre d’exécutions pour obtenir la moyenne.
+Une passe en cache peut être absente de la fenêtre mesurée.
+
+Ce diagnostic sépare les soumissions et attend que le GPU soit disponible
+avant de chronométrer chaque soumission jusqu’au signal de fin. La durée
+inclut la latence du pilote et de la synchronisation. Elle exclut
+l’enregistrement des commandes. Les durées ne s’additionnent pas pour
+prédire les FPS. Mesurez le débit avec `pass_profile:null` (par défaut).
+
+La prépasse de profondeur partage la passe HDR Forward. La capture d’une
+sonde regroupe les six faces et la génération des mipmaps. La composition
+finale, la présentation et le rendu direct sans HDR appartiennent à la passe
+partagée de GFX.Rendering et sont hors mesure.
+
 ## Spécialisation PBR
 
 `Scene3D.Plugin(specialize_pbr:true)` active deux variantes du rendu Forward

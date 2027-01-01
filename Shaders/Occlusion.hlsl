@@ -21,9 +21,12 @@ VertexOutput vertex_main(uint vertexId : SV_VertexID) {
     return output;
 }
 
-// Integral of the projected cosine between the view vector and a horizon.
-float arc(float angle, float n) {
-    return 0.25 * (cos(n) + 2.0 * angle * sin(n) - cos(2.0 * angle - n));
+// Integral of the projected cosine, using the horizon cosine directly.
+// The two sides of a slice share cos(n), and sin(n) changes sign.
+float arc(float c, float cosN, float sinN) {
+    c = clamp(c, -1.0, 1.0);
+    float s2 = max(0.0, 1.0 - c*c);
+    return 0.5 * (s2 * cosN + (acos(c) - c * sqrt(s2)) * sinN);
 }
 
 float2 fragment_main(VertexOutput input) : SV_Target0 {
@@ -58,10 +61,14 @@ float2 fragment_main(VertexOutput input) : SV_Target0 {
             tangent = normalize(tangent - v * dot(v,tangent));
             float2 projected = float2(dot(normal,v),dot(normal,tangent));
             float weight = length(projected);
-            float n = atan2(projected.y,max(projected.x,1e-5));
+            float2 axis = float2(max(projected.x,1e-5), projected.y);
+            float n = atan2(axis.y,axis.x);
+            axis = normalize(axis);
+            // arc(pi/2+n,n) + arc(pi/2-n,-n)
+            total += weight * (axis.x + n * axis.y);
             [unroll] for (int side = -1; side <= 1; side += 2) {
-                float limit = 1.57079633 + n * side;
-                float horizon = cos(limit);
+                float limitCos = -axis.y * side;
+                float horizon = limitCos;
                 [unroll] for (int j = 0; j < 3; ++j) {
                     float t = (j + 0.55 + noise * 0.45) / 3.0;
                     // Keep the first tap close to the receiver even when a large
@@ -78,10 +85,9 @@ float2 fragment_main(VertexOutput input) : SV_Target0 {
                     // Quantized offsets leave the analytic slice. Reject points
                     // on or behind the actual tangent plane before integrating.
                     if (dot(delta,normal) > bias && z > 0 && all(coord >= 0) && all(coord < 1))
-                        horizon = max(horizon,lerp(c,cos(limit),saturate(d2/(radius*radius))));
+                        horizon = max(horizon,lerp(c,limitCos,saturate(d2/(radius*radius))));
                 }
-                visible += weight * arc(acos(clamp(horizon,-1.0,1.0)), n*side);
-                total += weight * arc(limit,n*side);
+                visible += weight * arc(horizon,axis.x,axis.y * side);
             }
         }
         return float2(clamp((1.0-visible/max(total,1e-5))*settings.y,0.0,0.85),center.w);

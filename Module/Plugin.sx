@@ -1,3 +1,4 @@
+use GFX.Scene3D.PassProfile.PassProfile
 use GFX.Application
 use GFX.Application.Plugin as PluginProtocol
 use GFX.Application.Schedule
@@ -27,6 +28,7 @@ public struct Plugin:PluginProtocol {
     var temporal_upscaling:bool = false
     var hdr_target_fps:float = 0.0
     var specialize_pbr:bool = false
+    var pass_profile:PassProfile? = null
 
     func id() str { return "GFX.Scene3D.Plugin" }
 
@@ -48,7 +50,7 @@ public struct Plugin:PluginProtocol {
         if !host.resources().has<CanvasPanels>() { host.add_resource(CanvasPanels()) }
         host.add_resource(Renderer(cache_shadows:self.cache_shadows, hdr:self.hdr,
             hdr_samples:self.hdr_samples, hdr_max_height:self.hdr_max_height, depth_prepass:self.depth_prepass,
-            specialize_pbr:self.specialize_pbr,
+            specialize_pbr:self.specialize_pbr, pass_profile:self.pass_profile,
             temporal_upscaling:self.temporal_upscaling,hdr_target_fps:self.hdr_target_fps))
         {
             var resources = host.resources()

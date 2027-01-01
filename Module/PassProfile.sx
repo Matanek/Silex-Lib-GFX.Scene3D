@@ -1,0 +1,33 @@
+use GFX.GPU
+use STD.Time.Clock
+
+public struct PassTiming {
+    let name:str
+    var samples:int = 0
+    var total_ms:float = 0.0
+    var peak_ms:float = 0.0
+}
+
+// Diagnostic only. Drain prior work before starting the timer and stop at
+// the submission fence. Includes driver latency, excludes command recording.
+public class PassProfile {
+    private var entries:PassTiming[] = []
+
+    func timings() @PassTiming[..] { return @self.entries[0:self.entries.count()] }
+    func reset() { self.entries.clear() }
+
+    package func measure(device:@GPU.Device, commands:&GPU.CommandBuffer, name:str) {
+        device.wait_until_idle()
+        var clock = Clock()
+        clock.tick()
+        var fence = commands.submit_and_track()
+        fence.wait()
+        let ms = clock.tick() * 1000.0
+        var i = 0
+        while i < self.entries.count() && self.entries[i].name != name { i++ }
+        if i == self.entries.count() { self.entries.append(PassTiming(name:name)) }
+        self.entries[i].samples++
+        self.entries[i].total_ms += ms
+        if ms > self.entries[i].peak_ms { self.entries[i].peak_ms = ms }
+    }
+}

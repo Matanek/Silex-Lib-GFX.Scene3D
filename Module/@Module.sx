@@ -1,3 +1,5 @@
+public use GFX.Scene3D.PassProfile.PassProfile
+public use GFX.Scene3D.PassProfile.PassTiming
 public use GFX.Scene3D.AmbientOcclusion.AmbientOcclusion
 public use GFX.Scene3D.AmbientLight.AmbientLight
 public use GFX.Scene3D.Camera.Camera

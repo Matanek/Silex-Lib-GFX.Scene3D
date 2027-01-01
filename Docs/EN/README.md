@@ -641,6 +641,24 @@ disables the effect. Ambient occlusion attenuates this diffuse bounce on
 nonmetallic surfaces. Objects can block sunlight reaching the ground.
 Visibility from the ground to the receiver is not tested.
 
+## Per-pass profiling
+
+Create a `Scene3D.PassProfile()` and pass it to
+`Scene3D.Plugin(hdr:true, pass_profile:profile)`. After warmup, call
+`profile.reset()`. Each entry in `profile.timings()` gives the pass name,
+execution count `samples`, accumulated time `total_ms` and maximum `peak_ms`.
+Divide the total by the count for the mean. Cached passes can be absent
+during the measurement window.
+
+This diagnostic splits submissions and drains prior GPU work before timing
+each submission through fence completion. Durations include driver and
+synchronization latency and exclude command recording. Adding them does
+not predict frame throughput. Measure FPS with the default `pass_profile:null`.
+
+The depth prepass shares the HDR Forward pass. Probe capture groups six
+faces and mip generation. Final composition, presentation and direct
+non-HDR drawing belong to the shared GFX.Rendering pass and are excluded.
+
 ## PBR specialization
 
 `Scene3D.Plugin(specialize_pbr:true)` enables two Forward variants for

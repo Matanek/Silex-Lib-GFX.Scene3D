@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Added optional fence-based pass profiling and optimized point lights, grain, volumetric rays and horizon occlusion.
+
 - Optional Forward PBR specialization for mapped opaque surfaces with screen lighting or local reflections.
 
 - Added per-tap depth rejection and an optional `Skybox.sun_ray_temporal_steps` budget for reprojected sun rays.

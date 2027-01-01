@@ -850,11 +850,12 @@ float3 evaluate_light(
     float metallic,
     float roughness,
     float coatRoughness,
-    bool specialized
+    bool specialized,
+    bool localPoint
 ) {
     float3 lightDirection;
     float attenuation = 1.0;
-    const float kind = light.colorType.w;
+    const float kind = specialized ? (localPoint ? 1.0 : 0.0) : light.colorType.w;
     if (kind < 0.5) {
         lightDirection = normalize(-light.directionIntensity.xyz);
     } else {
@@ -882,7 +883,7 @@ float3 evaluate_light(
     float transmission = specialized ? 0.0 : saturate(textureRotationsB.w) * (1.0 - metallic);
     float diffuseLight = lerp(normalLight, 0.25 + 0.75 * abs(cosine), transmission);
     if (diffuseLight <= 0.0 || attenuation <= 0.0) return 0.0;
-    const float visibility = shadow_visibility(
+    const float visibility = localPoint ? 1.0 : shadow_visibility(
         lightIndex,
         position,
         kind > 0.5 && kind < 1.5 ? shadowNormal : normal,
@@ -975,14 +976,33 @@ float sun_scattering(int slot, float3 position, float3 viewDirection, float2 pix
     }
     float3 stepRay = (end - start) / float(steps);
     float visibility = 0.0;
-    [loop]
-    for (int i = 0; i < steps; ++i) {
+    // Orthographic shadow space is affine. When both endpoints are in
+    // the light frustum, every sample lies in it too.
+    const float4 rect = shadowAtlasRects[face];
+    const float texel = shadowSettings[slot].z;
+    float3 lo = min(start,end), hi = max(start,end);
+    int i = 0;
+    [branch] if (all(lo >= float3(-1,-1,0)) && all(hi <= 1.0)) {
+        // Four independent comparisons per group, integrated in ray order.
+        [loop] for (; i + 3 < steps; i += 4) {
+            float4 taps;
+            [unroll] for (int lane = 0; lane < 4; ++lane) {
+                float3 ndc = start + stepRay * (i + lane + offset);
+                float2 uv = ndc.xy * float2(0.5,-0.5) + 0.5;
+                taps[lane] = atlas_shadow_compare(uv,rect,texel,ndc.z);
+            }
+            [unroll] for (int k = 0; k < 4; ++k) {
+                visibility += weight * taps[k];
+                weight *= transmission;
+            }
+        }
+    }
+    // Remaining samples and rays crossing the light frustum.
+    [loop] for (; i < steps; ++i) {
         float3 ndc = start + stepRay * (i + offset);
         float2 uv = ndc.xy * float2(0.5, -0.5) + 0.5;
-        if (all(saturate(uv) == uv) && ndc.z >= 0.0 && ndc.z <= 1.0) {
-            visibility += weight * atlas_shadow_compare(uv, shadowAtlasRects[face],
-                shadowSettings[slot].z, ndc.z);
-        }
+        if (all(saturate(uv) == uv) && ndc.z >= 0.0 && ndc.z <= 1.0)
+            visibility += weight * atlas_shadow_compare(uv,rect,texel,ndc.z);
         weight *= transmission;
     }
     return phase * visibility;
@@ -1150,7 +1170,6 @@ float ambient_visibility(VertexOutput input) {
 // Continuous world-space colour variation for static surfaces. Attenuate
 // each octave before its cells become smaller than the pixel footprint.
 float grain_hash(float3 p) {
-    p = frac(p * float3(0.1031, 0.1030, 0.0973));
     p += dot(p, p.yzx + 33.33);
     return frac((p.x + p.y) * p.z) - 0.5;
 }
@@ -1159,13 +1178,17 @@ float grain(float3 p) {
     float3 cell = floor(p);
     float3 f = frac(p);
     f = f * f * (3.0 - 2.0 * f);
+    // Eight corners share just two values on each axis.
+    const float3 scale = float3(0.1031, 0.1030, 0.0973);
+    const float3 lo = frac(cell * scale);
+    const float3 hi = frac((cell + 1.0) * scale);
     float2 layers;
     [unroll]
     for (int i = 0; i < 2; ++i) {
-        float3 c = cell + float3(0, 0, i);
+        float z = i == 0 ? lo.z : hi.z;
         layers[i] = lerp(
-            lerp(grain_hash(c), grain_hash(c + float3(1,0,0)), f.x),
-            lerp(grain_hash(c + float3(0,1,0)), grain_hash(c + float3(1,1,0)), f.x), f.y);
+            lerp(grain_hash(float3(lo.xy,z)), grain_hash(float3(hi.x,lo.y,z)), f.x),
+            lerp(grain_hash(float3(lo.x,hi.y,z)), grain_hash(float3(hi.xy,z)), f.x), f.y);
     }
     return lerp(layers.x, layers.y, f.z);
 }
@@ -1251,8 +1274,9 @@ float4 shade_surface(VertexOutput input, bool frontFace, bool allowClip, bool ss
         float3 p = input.worldPosition;
         float footprint = length(fwidth(p));
         float variation = grain(p * 0.65) * (1.0 - smoothstep(0.6, 1.5, footprint))
-            + 0.65 * grain(p * 5.3) * (1.0 - smoothstep(0.08, 0.2, footprint))
-            + 0.4 * grain(p * 33.0) * (1.0 - smoothstep(0.012, 0.03, footprint));
+            + 0.65 * grain(p * 5.3) * (1.0 - smoothstep(0.08, 0.2, footprint));
+        [branch] if (footprint < 0.03)
+            variation += 0.4 * grain(p * 33.0) * (1.0 - smoothstep(0.012, 0.03, footprint));
         albedo *= max(0.0, 1.0 + saturate(textureRotationsB.z) * variation);
         roughness = clamp(roughness * (1.0 + saturate(finish.x) * variation), 0.04, 1.0);
     }
@@ -1318,13 +1342,25 @@ float4 shade_surface(VertexOutput input, bool frontFace, bool allowClip, bool ss
     const int count = min((int)lightingSettings.x, 16);
     // Build the cheap reach mask separately from the divergent shadow loop.
     uint mask = (1u << count) - 1u;
+    uint points = 0u;
     [unroll]
     for (int slot = 0; slot < (specialized ? 8 : 16); ++slot) {
         if (slot < count && lights[slot].colorType.w == 1.0) {
             const float3 delta = lights[slot].positionReach.xyz - input.worldPosition;
             const float reach = lights[slot].positionReach.w + 0.0001;
-            if (dot(delta, delta) > reach * reach) mask &= ~(1u << slot);
+            if (specialized) {
+                mask &= ~(1u << slot);
+                if (dot(delta, delta) <= reach * reach) points |= 1u << slot;
+            } else if (dot(delta, delta) > reach * reach) mask &= ~(1u << slot);
         }
+    }
+    // Only the local lights diverge across neighbouring pixels. Keep the
+    // expensive sun path uniform and out of the unshadowed point loop.
+    while (points != 0u) {
+        const int pointIndex = firstbitlow(points);
+        points &= points - 1u;
+        color += evaluate_light(pointIndex, lights[pointIndex], input.worldPosition, normal,
+            shadowNormal, viewDirection, albedo, metallic, roughness, coatRoughness, true, true);
     }
     while (mask != 0u) {
         const int index = firstbitlow(mask);
@@ -1355,7 +1391,7 @@ float4 shade_surface(VertexOutput input, bool frontFace, bool allowClip, bool ss
             viewDirection,
             albedo,
             metallic,
-            roughness, coatRoughness, specialized
+            roughness, coatRoughness, specialized, false
         );
     }
     const float2 emissionUv = transformed_uv(

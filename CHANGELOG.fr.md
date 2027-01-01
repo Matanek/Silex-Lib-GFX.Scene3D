@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Profilage optionnel des passes par synchronisation GPU et optimisation des lumières ponctuelles, du grain, des rayons et de l’occlusion par horizons.
+
 - Spécialisation optionnelle du rendu PBR Forward pour les surfaces opaques texturées avec carte écran ou sonde locale.
 
 - Reprojection des rayons solaires avec contrôle de profondeur par voisin et plafond optionnel `Skybox.sun_ray_temporal_steps`.

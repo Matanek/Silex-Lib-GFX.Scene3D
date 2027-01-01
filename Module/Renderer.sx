@@ -1,3 +1,4 @@
+use GFX.Scene3D.PassProfile.PassProfile
 use GFX.Scene3D.Prefilter
 use STD.Time.Clock
 use GFX.Scene3D.Resolution
@@ -205,6 +206,7 @@ package class Renderer {
     private var skybox_background_uniform:str
     private let requested_samples:GPU.Samples?
     private let hdr_max_height:int
+    private var pass_profile:PassProfile? = null
     private let specialize_pbr:bool
     private var mapped_lighting:bool = false
     private var mapped_pipeline:GPU.GraphicsPipeline? = null
@@ -260,9 +262,10 @@ package class Renderer {
 
     init(cache_shadows:bool = false, hdr:bool = false, hdr_samples:GPU.Samples? = null, hdr_max_height:int = 0,
         depth_prepass:bool = false, temporal_upscaling:bool = false, hdr_target_fps:float = 0.0,
-        specialize_pbr:bool = false) {
+        specialize_pbr:bool = false, pass_profile:PassProfile? = null) {
         self.hdr_target_fps = hdr_target_fps
         self.temporal_upscaling = temporal_upscaling
+        self.pass_profile = pass_profile
         self.specialize_pbr = specialize_pbr
         self.depth_prepass = depth_prepass
         self.requested_samples = hdr_samples
@@ -836,7 +839,8 @@ package class Renderer {
             face++
         }
         commands.generate_mipmaps(texture)
-        commands.submit()
+        if var profile = self.pass_profile { profile.measure(device,commands,"Probe capture") }
+        else { commands.submit() }
     }
 
     func set_ambient_occlusion(value:AmbientOcclusion) {
@@ -921,6 +925,7 @@ package class Renderer {
                 name:"GFX.Scene3D SSAO depth"))
         }
         var commands = device.commands()
+        var stage = "Normals and depth"
         commands.begin_debug_group("Scene3D normals and depth")
         var colors:GPU.ColorTarget[] = [GPU.ColorTarget(texture:self.positions, clear:Color.transparent())]
         if let motion = self.motion { colors.append(GPU.ColorTarget(texture:motion,clear:Color.transparent())) }
@@ -956,6 +961,11 @@ package class Renderer {
         pass.finish()
         commands.end_debug_group()
         if self.uses_occlusion() {
+            if var profile = self.pass_profile {
+                profile.measure(device,commands,stage)
+                commands = device.commands()
+                stage = "Ambient occlusion"
+            }
             commands.begin_debug_group("Scene3D contact occlusion and filter")
             if let pipeline = self.occlusion_pipeline {
                 if let positions = self.positions {
@@ -973,6 +983,13 @@ package class Renderer {
                         screen.finish()
                         if let filter = self.occlusion_filter {
                             if let raw = self.raw_occlusion {
+                                if var profile = self.pass_profile {
+                                    commands.end_debug_group()
+                                    profile.measure(device,commands,stage)
+                                    commands = device.commands()
+                                    stage = "Occlusion filter"
+                                    commands.begin_debug_group("Scene3D occlusion filter")
+                                }
                                 var filtered = commands.render(GPU.ColorTarget(texture:self.ambient_map))
                                 filtered.bind(filter)
                                 filtered.fragment_sampler(0, raw, nearest)
@@ -987,6 +1004,11 @@ package class Renderer {
             commands.end_debug_group()
         }
         if self.ray_slot >= 0 {
+            if var profile = self.pass_profile {
+                profile.measure(device,commands,stage)
+                commands = device.commands()
+                stage = "Volumetric sunlight"
+            }
             commands.begin_debug_group("Scene3D volumetric sunlight")
             if self.ray_pipeline == null {
                 let targets:GPU.ColorTargetFormat[] = [GPU.ColorTargetFormat(format:GPU.TextureFormat.rgba16_float)]
@@ -1055,7 +1077,8 @@ package class Renderer {
             }
             commands.end_debug_group()
         }
-        commands.submit()
+        if var profile = self.pass_profile { profile.measure(device,commands,stage) }
+        else { commands.submit() }
     }
 
     private func reconstructs() bool {
@@ -1170,6 +1193,7 @@ package class Renderer {
             target.store = GPU.Store.resolve
         }
         var commands = device.commands()
+        var stage = "HDR Forward"
         commands.begin_debug_group("Scene3D HDR forward shading")
         var colors:GPU.ColorTarget[] = [target]
         var pass = commands.render(colors, GPU.DepthTarget(texture:self.hdr_depth))
@@ -1177,6 +1201,11 @@ package class Renderer {
         pass.finish()
         commands.end_debug_group()
         if self.reconstructs() {
+            if var profile = self.pass_profile {
+                profile.measure(device,commands,stage)
+                commands = device.commands()
+                stage = "Temporal reconstruction"
+            }
             commands.begin_debug_group("Scene3D temporal reconstruction")
             if let positions = self.positions {
                 if let linear = self.linear_clamp_sampler {
@@ -1191,6 +1220,11 @@ package class Renderer {
             commands.end_debug_group()
         }
         if self.tone_mapping.bloom > 0.0 {
+            if var profile = self.pass_profile {
+                profile.measure(device,commands,stage)
+                commands = device.commands()
+                stage = "Bloom 1"
+            }
             commands.begin_debug_group("Scene3D bloom")
             if let pipeline = self.downsample {
                 if let sampler = self.linear_clamp_sampler {
@@ -1203,6 +1237,15 @@ package class Renderer {
                         self.post_parameters(filter, extract)
                         filter.draw(3)
                         filter.finish()
+                        if level < 3 {
+                            if var profile = self.pass_profile {
+                                commands.end_debug_group()
+                                profile.measure(device,commands,stage)
+                                commands = device.commands()
+                                stage = "Bloom $(level + 1)"
+                                commands.begin_debug_group("Scene3D bloom")
+                            }
+                        }
                         extract = 0.0
                         level++
                     }
@@ -1210,7 +1253,8 @@ package class Renderer {
             }
             commands.end_debug_group()
         }
-        commands.submit()
+        if var profile = self.pass_profile { profile.measure(device,commands,stage) }
+        else { commands.submit() }
     }
 
     // Prime the existing MSAA depth attachment without a store/load boundary.
@@ -2182,7 +2226,8 @@ package class Renderer {
                 }
             }
             pass.finish()
-            commands.submit()
+            if var profile = self.pass_profile { profile.measure(device,commands,"Shadow atlas") }
+            else { commands.submit() }
             panels.record_shadow_passes(panel_shadow_passes)
         }
     }
