@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.6.0] - 2027-01-01
 
 - Reduce false shadows on walls behind suspended objects with HDR MSAA horizon occlusion.
 - Reduce shadow fluctuations along thin ribs during camera motion with HDR MSAA horizon occlusion.

@@ -1,6 +1,6 @@
 # Historique
 
-## [Unreleased]
+## [0.6.0] - 2027-01-01
 
 - Réduction des fausses ombres sur les murs derrière les objets suspendus avec l’occlusion par horizons en HDR MSAA.
 - Réduction des variations d’ombre le long des nervures fines en mouvement de caméra avec l’occlusion par horizons en HDR MSAA.
