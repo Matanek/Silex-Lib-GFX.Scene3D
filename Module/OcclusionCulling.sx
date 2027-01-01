@@ -37,6 +37,8 @@ struct Silhouette {
 public class OcclusionCulling {
     // Bridge short interior gaps to save a draw. Leading and trailing gaps stay culled.
     var merge_gap_triangles:int = 0
+    private var box_revision:int = 0
+    package func revision() int { return self.box_revision }
     private var boxes:Bounds[] = []
     private var faces:Silhouette[] = []
     private var planes:Math.Vec4[] = []
@@ -47,11 +49,12 @@ public class OcclusionCulling {
     // Caller guarantees the entire world-space box stays inside opaque geometry.
     func add_box(center:Math.Vec3, size:Math.Vec3) {
         if size.x > 0.0 && size.y > 0.0 && size.z > 0.0 {
+            self.box_revision++
             self.boxes.append(Bounds(center:center,extent:size.multiply(0.5)))
         }
     }
 
-    func clear() { self.boxes.clear() }
+    func clear() { self.boxes.clear(); self.box_revision++ }
     func frustum_triangles() int { return self.outside }
     func occluded_triangles() int { return self.hidden }
 

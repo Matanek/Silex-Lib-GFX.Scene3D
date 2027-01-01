@@ -156,6 +156,15 @@ package class Renderer {
     private var previous_sun:Math.Vec3 = Math.Vec3()
     private var ray_phase:int = 0
     private var ray_pipeline:GPU.GraphicsPipeline? = null
+    // Geometry and raw AO from the preceding reduced-ray view. The ray
+    // history itself must keep integrating even when these inputs are stable.
+    private var screen_batches:int = -1
+    private var screen_view:Math.Mat4 = Math.Mat4.identity()
+    private var screen_projection:Math.Mat4 = Math.Mat4.identity()
+    private var screen_focal:float = 0.0
+    private var screen_ao:AmbientOcclusion = AmbientOcclusion()
+    private var screen_culling_revision:int = 0
+    private var screen_gap:int = 0
     private var ambient_map:GPU.Texture? = null
     private var occlusion_pipeline:GPU.GraphicsPipeline? = null
     private var motion:GPU.Texture? = null
@@ -679,10 +688,12 @@ package class Renderer {
             while index < self.active_batches {
                 var batch = self.batches[index]
                 var cache = self.meshes[batch.cache]
+                let previous_filter = batch.filtered
                 batch.filtered = self.camera_ready && batch.models.count() == 1 &&
                     self.draws[batch.draw_index].material.wind_response == 0.0 && batch.active_chunks == 0 &&
                     batch.settings.alpha == GFX.Scene3D.Material.AlphaMode.opaque &&
                     !cache.sections.is_empty() && same_matrix(batch.models[0],Math.Mat4.identity())
+                if previous_filter != batch.filtered { self.screen_batches = -1 }
                 if batch.filtered { culling.select(cache.sections,cache.index_count,batch.spans) }
                 index++
             }
@@ -726,6 +737,7 @@ package class Renderer {
             self.ray_phase = 0
         }
         self.ray_slot = slot
+        if slot < 0 { self.screen_batches = -1 }
         self.mapped_lighting = self.specialize_pbr && supports_mapped_lighting(self.lighting, self.shadows)
         self.use_sun_probe = self.mapped_lighting && supports_sun_probe(self.lighting,self.skybox,slot)
         if self.mapped_lighting {
@@ -910,62 +922,8 @@ package class Renderer {
         return self.ray_slot >= 0 || self.uses_occlusion()
     }
 
-    // One visible layer at half resolution, independent of the MSAA backbuffer.
-    private func render_screen_map(device:@GPU.Device, track:bool) GPU.Fence? {
-        if self.uses_occlusion() && self.occlusion_pipeline == null {
-            let targets:GPU.ColorTargetFormat[] = [GPU.ColorTargetFormat(format:GPU.TextureFormat.rg16_float)]
-            self.occlusion_pipeline = device.graphics_pipeline(
-                GPU.ShaderProgram.hlsl(file:"../Shaders/Occlusion.hlsl"),
-                GPU.GraphicsPipelineSettings(rasterizer:GPU.RasterizerState(cull:GPU.Cull.none),
-                    color_targets:targets, name:"GFX.Scene3D ambient occlusion"))
-            self.occlusion_filter = device.graphics_pipeline(
-                GPU.ShaderProgram.hlsl(file:"../Shaders/Occlusion.hlsl", fragment:"filter_main"),
-                GPU.GraphicsPipelineSettings(rasterizer:GPU.RasterizerState(cull:GPU.Cull.none),
-                    color_targets:targets, name:"GFX.Scene3D bilateral SSAO"))
-        }
-        if self.position_pipeline == null {
-            self.position_pipeline = position_pipeline(device, GPU.Cull.back, self.frame_depth_format,self.temporal_upscaling)
-            self.position_double_sided = position_pipeline(device, GPU.Cull.none, self.frame_depth_format,self.temporal_upscaling)
-        }
-        let width = (self.viewport.x as int + 1) / 2
-        let height = (self.viewport.y as int + 1) / 2
-        var resize = true
-        if let texture = self.positions {
-            resize = texture.width() != width || texture.height() != height
-        }
-        if resize {
-            self.ambient_map = null
-            self.ray_map = null
-            self.previous_rays = null
-            self.ray_phase = 0
-        }
-        if self.uses_occlusion() && self.ambient_map == null {
-            self.raw_occlusion = device.texture(GPU.TextureSettings(
-                format:GPU.TextureFormat.rg16_float, width:width, height:height,
-                usage:GPU.TextureUsage(sampled:true, color_target:true),
-                name:"GFX.Scene3D raw SSAO"))
-            self.ambient_map = device.texture(GPU.TextureSettings(
-                format:GPU.TextureFormat.rg16_float, width:width, height:height,
-                usage:GPU.TextureUsage(sampled:true, color_target:true),
-                name:"GFX.Scene3D ambient visibility"))
-        }
-        if resize {
-            self.positions = device.texture(GPU.TextureSettings(
-                format:GPU.TextureFormat.rgba16_float, width:width, height:height,
-                usage:GPU.TextureUsage(sampled:true, color_target:true),
-                name:"GFX.Scene3D SSAO normals and depth"))
-            if self.temporal_upscaling {
-                self.motion = device.texture(GPU.TextureSettings(
-                    format:GPU.TextureFormat.rgba16_float,width:width,height:height,
-                    usage:GPU.TextureUsage(sampled:true,color_target:true),name:"GFX.Scene3D object motion"))
-            }
-            self.position_depth = device.texture(GPU.TextureSettings(
-                format:self.frame_depth_format, width:width, height:height,
-                usage:GPU.TextureUsage(depth_stencil_target:true),
-                name:"GFX.Scene3D SSAO depth"))
-        }
-        var commands = device.commands()
-        var stage = "Normals and depth"
+    private func render_screen_inputs(device:@GPU.Device, commands:&GPU.CommandBuffer, stage:&str,
+        width:int, height:int) {
         commands.begin_debug_group("Scene3D normals and depth")
         var colors:GPU.ColorTarget[] = [GPU.ColorTarget(texture:self.positions, clear:Color.transparent())]
         if let motion = self.motion { colors.append(GPU.ColorTarget(texture:motion,clear:Color.transparent())) }
@@ -1021,21 +979,23 @@ package class Renderer {
                         screen.fragment_uniform(0, parameters, 32)
                         screen.draw(3)
                         screen.finish()
-                        if let filter = self.occlusion_filter {
-                            if let raw = self.raw_occlusion {
-                                if var profile = self.pass_profile {
-                                    commands.end_debug_group()
-                                    profile.measure(device,commands,stage,width*height)
-                                    commands = device.commands()
-                                    stage = "Occlusion filter"
-                                    commands.begin_debug_group("Scene3D occlusion filter")
+                        if self.ray_slot < 0 {
+                            if let filter = self.occlusion_filter {
+                                if let raw = self.raw_occlusion {
+                                    if var profile = self.pass_profile {
+                                        commands.end_debug_group()
+                                        profile.measure(device,commands,stage,width*height)
+                                        commands = device.commands()
+                                        stage = "Occlusion filter"
+                                        commands.begin_debug_group("Scene3D occlusion filter")
+                                    }
+                                    var filtered = commands.render(GPU.ColorTarget(texture:self.ambient_map))
+                                    filtered.bind(filter)
+                                    filtered.fragment_sampler(0, raw, nearest)
+                                    filtered.fragment_uniform(0, parameters, 32)
+                                    filtered.draw(3)
+                                    filtered.finish()
                                 }
-                                var filtered = commands.render(GPU.ColorTarget(texture:self.ambient_map))
-                                filtered.bind(filter)
-                                filtered.fragment_sampler(0, raw, nearest)
-                                filtered.fragment_uniform(0, parameters, 32)
-                                filtered.draw(3)
-                                filtered.finish()
                             }
                         }
                     }
@@ -1043,11 +1003,111 @@ package class Renderer {
             }
             commands.end_debug_group()
         }
+    }
+
+    // Batch reset invalidates changed mesh handles and raster state. Mesh
+    // uploads invalidate changed geometry, even with an unchanged transform.
+    private func reuse_screen_inputs() bool {
+        if self.ray_slot < 0 || self.temporal_upscaling { return false }
+        var stable = self.screen_batches == self.active_batches &&
+            same_matrix(self.screen_projection,self.view_projection) && same_matrix(self.screen_view,self.view_matrix) &&
+            self.screen_focal == self.focal_pixels && self.screen_ao.enabled == self.occlusion.enabled &&
+            self.screen_ao.radius == self.occlusion.radius && self.screen_ao.strength == self.occlusion.strength &&
+            self.screen_ao.horizons == self.occlusion.horizons
+        if var culling = self.culling {
+            stable = stable && self.screen_culling_revision == culling.revision() &&
+                self.screen_gap == culling.merge_gap_triangles
+            self.screen_culling_revision = culling.revision()
+            self.screen_gap = culling.merge_gap_triangles
+        }
+        self.screen_view = self.view_matrix
+        self.screen_projection = self.view_projection
+        self.screen_focal = self.focal_pixels
+        self.screen_ao = self.occlusion
+        self.screen_batches = self.active_batches
+        var i = 0
+        while i < self.active_batches {
+            var batch = self.batches[i]
+            if batch.settings.alpha == GFX.Scene3D.Material.AlphaMode.opaque {
+                if batch.active_chunks > 0 { self.screen_batches = -1; return false }
+                if batch.models_changed { stable = false }
+            }
+            i++
+        }
+        return stable
+    }
+
+    // One visible layer at half resolution, independent of the MSAA backbuffer.
+    private func render_screen_map(device:@GPU.Device, track:bool) GPU.Fence? {
+        if self.uses_occlusion() && self.occlusion_pipeline == null {
+            let targets:GPU.ColorTargetFormat[] = [GPU.ColorTargetFormat(format:GPU.TextureFormat.rg16_float)]
+            self.occlusion_pipeline = device.graphics_pipeline(
+                GPU.ShaderProgram.hlsl(file:"../Shaders/Occlusion.hlsl"),
+                GPU.GraphicsPipelineSettings(rasterizer:GPU.RasterizerState(cull:GPU.Cull.none),
+                    color_targets:targets, name:"GFX.Scene3D ambient occlusion"))
+            self.occlusion_filter = device.graphics_pipeline(
+                GPU.ShaderProgram.hlsl(file:"../Shaders/Occlusion.hlsl", fragment:"filter_main"),
+                GPU.GraphicsPipelineSettings(rasterizer:GPU.RasterizerState(cull:GPU.Cull.none),
+                    color_targets:targets, name:"GFX.Scene3D bilateral SSAO"))
+        }
+        if self.position_pipeline == null {
+            self.position_pipeline = position_pipeline(device, GPU.Cull.back, self.frame_depth_format,self.temporal_upscaling)
+            self.position_double_sided = position_pipeline(device, GPU.Cull.none, self.frame_depth_format,self.temporal_upscaling)
+        }
+        let width = (self.viewport.x as int + 1) / 2
+        let height = (self.viewport.y as int + 1) / 2
+        var resize = true
+        if let texture = self.positions {
+            resize = texture.width() != width || texture.height() != height
+        }
+        if resize {
+            self.screen_batches = -1
+            self.raw_occlusion = null
+            self.ambient_map = null
+            self.ray_map = null
+            self.previous_rays = null
+            self.ray_phase = 0
+        }
+        if self.uses_occlusion() && self.raw_occlusion == null {
+            self.raw_occlusion = device.texture(GPU.TextureSettings(
+                format:GPU.TextureFormat.rg16_float, width:width, height:height,
+                usage:GPU.TextureUsage(sampled:true, color_target:true),
+                name:"GFX.Scene3D raw SSAO"))
+        }
+        // Reduced rays write filtered visibility directly to the combined map.
+        if self.uses_occlusion() && self.ray_slot < 0 && self.ambient_map == null {
+            self.ambient_map = device.texture(GPU.TextureSettings(
+                format:GPU.TextureFormat.rg16_float, width:width, height:height,
+                usage:GPU.TextureUsage(sampled:true, color_target:true),
+                name:"GFX.Scene3D ambient visibility"))
+        }
+        if resize {
+            self.positions = device.texture(GPU.TextureSettings(
+                format:GPU.TextureFormat.rgba16_float, width:width, height:height,
+                usage:GPU.TextureUsage(sampled:true, color_target:true),
+                name:"GFX.Scene3D SSAO normals and depth"))
+            if self.temporal_upscaling {
+                self.motion = device.texture(GPU.TextureSettings(
+                    format:GPU.TextureFormat.rgba16_float,width:width,height:height,
+                    usage:GPU.TextureUsage(sampled:true,color_target:true),name:"GFX.Scene3D object motion"))
+            }
+            self.position_depth = device.texture(GPU.TextureSettings(
+                format:self.frame_depth_format, width:width, height:height,
+                usage:GPU.TextureUsage(depth_stencil_target:true),
+                name:"GFX.Scene3D SSAO depth"))
+        }
+        var commands = device.commands()
+        var stage = "Normals and depth"
+        let reuse = self.reuse_screen_inputs()
+        if !reuse { self.render_screen_inputs(device,commands,stage,width,height) }
         if self.ray_slot >= 0 {
             if var profile = self.pass_profile {
-                profile.measure(device,commands,stage,width*height)
-                commands = device.commands()
+                if !reuse {
+                    profile.measure(device,commands,stage,width*height)
+                    commands = device.commands()
+                }
                 stage = "Volumetric sunlight"
+                if self.uses_occlusion() { stage = "Volumetric sunlight + occlusion filter" }
             }
             commands.begin_debug_group("Scene3D volumetric sunlight")
             if self.ray_pipeline == null {
@@ -1089,7 +1149,7 @@ package class Renderer {
                         screen.fragment_sampler(1,positions,nearest)
                         if let previous = history { screen.fragment_sampler(3,previous,nearest) }
                         else { screen.fragment_sampler(3,positions,nearest) }
-                        if let ambient = self.ambient_map { screen.fragment_sampler(2,ambient,nearest) }
+                        if let raw = self.raw_occlusion { screen.fragment_sampler(2,raw,nearest) }
                         else { screen.fragment_sampler(2,positions,nearest) }
                     }
                 }
@@ -1684,6 +1744,8 @@ package class Renderer {
         let index = self.active_batches
         if index < self.batches.count() {
             var batch = self.batches[index]
+            if batch.cache != draw.cache || batch.settings.double_sided != draw.settings.double_sided ||
+                batch.settings.alpha != draw.settings.alpha { self.screen_batches = -1 }
             if self.cache_shadows && (batch.cache != draw.cache ||
                 batch.settings.casts_shadows != draw.settings.casts_shadows ||
                 batch.settings.double_sided != draw.settings.double_sided ||
@@ -2581,6 +2643,7 @@ package class Renderer {
         let revision = catalog.revision(handle)
         if cache.revision == revision { return }
         self.cached_batch_count = -1
+        self.screen_batches = -1
         let mesh = catalog.snapshot(handle)
         if self.culling != null { cache.sections = partition(mesh.vertices(),mesh.indices()) }
         cache.local_radius = geometry_radius(mesh)

@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Fuse ambient occlusion filtering with half-resolution sun rays and reuse normals, depth and raw occlusion while inputs stay unchanged.
+
 - Track screen and HDR render target areas in `PassTiming.total_pixels`.
 
 - Specialize Forward shading for local probes with one sun, half-resolution rays and a shared ORM texture.

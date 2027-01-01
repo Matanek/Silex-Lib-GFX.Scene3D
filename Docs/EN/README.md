@@ -550,6 +550,14 @@ by proximity and depth. If none match, it integrates the original ray at
 that pixel. Other suns keep their usual path. Grain can appear smoother
 and very thin beams may lose some contrast.
 
+When ambient occlusion is active, the ray pass also applies its 3 × 3
+bilateral filter. The profiler lists this as
+`Volumetric sunlight + occlusion filter`. With unchanged view, opaque geometry
+and occlusion settings, the renderer can reuse normals, depth and raw
+occlusion. Those passes disappear from the profile during reuse. Rays still
+integrate every frame. Temporal upscaling or spatially chunked opaque
+instance batches disable reuse.
+
 With half-resolution rays enabled, `Skybox.sun_contact_distance` sets
 the contact shadow reach in scene units. Zero disables it by default.
 Five depth samples follow the direction to the sun. They attenuate only

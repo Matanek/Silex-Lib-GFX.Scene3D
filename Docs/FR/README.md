@@ -489,6 +489,15 @@ Si aucun ne convient, le moteur recalcule le rayon au pixel courant. Les
 autres soleils gardent leur calcul habituel. Le grain peut paraître plus doux
 et les faisceaux très fins perdre un peu de contraste.
 
+Quand l’occlusion ambiante est active, la passe de rayons applique aussi
+son filtre bilatéral 3 × 3. Le profil indique alors
+`Volumetric sunlight + occlusion filter`. À vue, géométrie opaque et réglages
+d’occlusion constants, le moteur peut réutiliser les normales, la profondeur
+et l’occlusion brute. Les passes correspondantes disparaissent du profil
+pendant la réutilisation. Les rayons sont toujours intégrés à chaque image.
+La reconstruction temporelle de l’image ou la présence de lots opaques
+d’instances divisés en groupes spatiaux désactive cette réutilisation.
+
 Avec ces rayons à demi-résolution, `Skybox.sun_contact_distance` fixe
 la portée des ombres de contact en unités de la scène. Zéro les désactive
 par défaut. Cinq échantillons de profondeur suivent la direction du soleil.

@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Fusion du filtre d’occlusion ambiante avec les rayons à demi-résolution et réutilisation des normales, de la profondeur et de l’occlusion brute à entrées constantes.
+
 - Cumul des pixels des cibles écran et HDR dans `PassTiming.total_pixels`.
 
 - Spécialisation du Forward pour les sondes locales avec un seul soleil, des rayons à demi-résolution et une texture ORM commune.

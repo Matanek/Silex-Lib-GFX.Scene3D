@@ -1,3 +1,5 @@
+#include "OcclusionFilter.hlsl"
+
 struct VertexInput {
     float3 position : TEXCOORD0;
     float3 normal : TEXCOORD1;
@@ -1050,7 +1052,7 @@ float sun_contact(float4 surface, float2 pixel, float2 extent) {
     return shadow * smoothstep(0.0,0.22,facing) * 0.7;
 }
 
-// Reuse forward bindings t1 (positions), t2 (filtered AO), b2 (slot, AO enabled).
+// Reuse forward bindings t1 (positions), t2 (raw AO), b2 (slot, AO enabled).
 float4 ray_main(RayVertex input) : SV_Target0 {
     uint w, h;
     albedoMap.GetDimensions(w, h);
@@ -1058,7 +1060,11 @@ float4 ray_main(RayVertex input) : SV_Target0 {
     float4 surface = albedoMap.SampleLevel(albedoSampler, uv, 0);
     float depth = surface.w;
     if (depth <= 0.0) return 0.0;
-    float ao = toneMappingSettings.y > 0.5 ? normalMap.SampleLevel(normalSampler, uv, 0).r : 0.0;
+    float ao = 0.0;
+    [branch] if (toneMappingSettings.y > 0.5) {
+        float2 texel = 1.0 / float2(w,h);
+        ao = filter_occlusion(normalMap, normalSampler, input.position.xy * texel, texel).x;
+    }
     float3 ray = input.world.xyz - cameraPosition.xyz * input.world.w;
     float3 world = cameraPosition.xyz + depth * ray;
     float historyWeight = 0.0;
