@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Reconstruction des rayons guidée par la profondeur avant la boucle des lumières du Forward et lecture unique de l’historique par pixel à matrice de vue-projection identique.
+
 - Optimisation du filtrage PCSS des ombres projetées avec coordonnées partagées et accès direct pour les projections occupant tout l’atlas.
 
 - Profilage optionnel des passes par synchronisation GPU et optimisation des lumières ponctuelles, du grain, des rayons et de l’occlusion par horizons.

@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Resolve depth-guided sunlight before the Forward light loop and sample temporal history once per pixel when the view-projection matrix is unchanged.
+
 - Optimized projected PCSS shadows by sharing blocker coordinates and using hardware edge clamping for full-atlas projections.
 
 - Added optional fence-based pass profiling and optimized point lights, grain, volumetric rays and horizon occlusion.

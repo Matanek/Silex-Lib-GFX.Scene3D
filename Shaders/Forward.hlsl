@@ -1061,7 +1061,14 @@ float4 ray_main(RayVertex input) : SV_Target0 {
     float3 world = cameraPosition.xyz + depth * ray;
     float historyWeight = 0.0;
     float priorScattering = 0.0;
-    if (toneMappingSettings.z > 0.0) {
+    // Identical projections map each pixel to its own texel centre. Still
+    // reject changed depths when objects move under a stationary camera.
+    [branch] if (toneMappingComparison.y > 0.5) {
+        float2 old = metallicRoughnessMap.SampleLevel(metallicRoughnessSampler, uv, 0).gb;
+        float support = saturate(1.0 - abs(old.x - depth) / max(0.025, depth * 0.012));
+        priorScattering = old.y;
+        historyWeight = old.x > 0.0 ? toneMappingSettings.z * saturate(support * 1.1) : 0.0;
+    } else if (toneMappingSettings.z > 0.0) {
         // Previous view-projection columns occupy the unused material transforms.
         float4 clip = albedoTransform * world.x + normalTransform * world.y +
             metallicRoughnessTransform * world.z + occlusionTransform;
@@ -1313,7 +1320,13 @@ float4 shade_surface(VertexOutput input, bool frontFace, bool allowClip, bool ss
         roughness = filtered.x;
         coatRoughness = filtered.y;
     }
-    if (ssao) occlusion *= ambient_visibility(input);
+    // Resolve the combined screen map before entering the light loop.
+    float2 reduced = float2(-1.0,0.0);
+    if (ssao) {
+        occlusion *= ambient_visibility(input);
+        if ((flags >> 7) != 0u && materialSettings.x < 1.5)
+            reduced = reconstruct_rays(input);
+    }
     const float3 reflectance = lerp(0.04, albedo, metallic);
     const float3 ambientMaterial = albedo * (1.0 - metallic) +
         reflectance * (1.0 - roughness * 0.5);
@@ -1365,9 +1378,8 @@ float4 shade_surface(VertexOutput input, bool frontFace, bool allowClip, bool ss
             lights[index].colorType.w < 0.5 && materialSettings.x < 1.5) {
             float amount = -1.0;
             if (ssao && (flags >> 7) == uint(index + 1)) {
-                float2 rays = reconstruct_rays(input);
-                amount = rays.x;
-                contact = rays.y;
+                amount = reduced.x;
+                contact = reduced.y;
             }
             [branch] if (amount < 0.0)
                 amount = sun_scattering(index, input.worldPosition, viewDirection, input.position.xy, 0.0, sunGroundAlbedo.w);

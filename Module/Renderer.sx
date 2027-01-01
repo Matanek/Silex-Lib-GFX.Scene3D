@@ -1059,7 +1059,8 @@ package class Renderer {
                     Math.Vec4(toward.x,toward.y,toward.z,self.skybox.sun_contact_distance),self.focal_pixels*0.5)
                 var lighting = self.lighting_uniform
                 var settings = Packing.ray_settings(self.ray_slot,self.uses_occlusion(),weight,
-                    self.ray_phase as float * 0.61803399,self.skybox.sun_ray_temporal_steps)
+                    self.ray_phase as float * 0.61803399,self.skybox.sun_ray_temporal_steps,
+                    weight > 0.0 && same_matrix(self.view_projection,self.previous_projection))
                 if self.skybox.sun_ray_temporal {
                     self.previous_projection = self.view_projection
                     self.previous_eye = self.camera_position

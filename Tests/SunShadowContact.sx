@@ -282,7 +282,7 @@ func create_skylight(world:&ECS.World, meshes:&Scene3D.Meshes) {
         ..with(Scene3D.Material()))
 }
 
-func inspect_skylight(device:@GPU.Device, surface:@GPU.Surface,
+func inspect_skylight(world:&ECS.World, meshes:&Scene3D.Meshes, device:@GPU.Device, surface:@GPU.Surface,
     renderer:@Renderer, sky:&Scene3D.Skybox, probe:&SunSurfaceProbe, controller:&Application.Controller) {
     let pixels = read_scene(device, surface, renderer)
     let covered = pixels[(64 * 128 + 24) * 4] as int
@@ -300,6 +300,18 @@ func inspect_skylight(device:@GPU.Device, surface:@GPU.Surface,
     assert(wire > covered + 5 && adjacent > wire + 25)
     assert(partial > covered + 10 && open > partial + 10)
     if sky.sun_ray_temporal {
+        // Occlude a patch of the bright wall without changing the camera.
+        // The first frame at the new depth must reject the long ray immediately.
+        let patch = pixels[(64 * 128 + 117) * 4] as int
+        if probe.frame == 2 {
+            assert(patch > covered + 50)
+            let panel = meshes.add(Scene3D.Geometry.Cube.make(Math.Vec3(0.032, 0.15, 0.005)))
+            world.spawn(ECS.EntityRecipe()
+                ..with(Scene3D.Transform(position:Math.Vec3(0.258, 0.0, 4.0)))
+                ..with(Scene3D.Mesh(panel, casts_shadows:false))
+                ..with(Scene3D.Material(albedo:Color.black())))
+        }
+        if probe.frame >= 3 { assert(patch < wire) }
         if probe.frame == 4 { sky.sun_scattering = 0.0001 }
         probe.frame++
         return
@@ -319,7 +331,7 @@ test "depth guided half-resolution sun rays work without ambient occlusion" {
     check_skylight(64, true)
 }
 
-test "temporal rays preserve a foreground wire across history swaps" {
+test "temporal rays preserve a wire and reject newly occluded history at rest" {
     check_skylight(24,true,true)
 }
 
