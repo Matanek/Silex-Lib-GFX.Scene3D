@@ -589,6 +589,13 @@ uses four orientations and four radial offsets. At constant depth the filter
 weights all four positions equally, reducing shimmer during camera motion.
 Both options default to false.
 
+In HDR with MSAA, horizon occlusion uses the scene sample count for
+half-resolution normals and depth. A cable or bevel covering only part
+of a pixel can therefore contribute to the shadow. The renderer uses
+the length of the averaged normal to preserve shading at creases.
+This pass requires an additional multisampled target. With temporal
+upscaling, the geometry pass keeps one sample per pixel.
+
 Horizon samples near the tangent plane gain weight gradually.
 When half-resolution sun rays use temporal history, the renderer also
 reprojects ambient occlusion. It checks each sample’s depth and reduces

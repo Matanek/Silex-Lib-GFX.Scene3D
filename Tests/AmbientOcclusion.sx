@@ -275,3 +275,61 @@ test "temporal sun rays retain moving horizon contacts and discard disabled visi
     application.add_after_system(Application.Schedule.render,inspect_combined)
     assert(application.run() == 0)
 }
+
+func create_thin_contact(world:&ECS.World, meshes:&Scene3D.Meshes) {
+    // At this distance the visible width is four units. The strip spans
+    // less than a single texel of the half-resolution geometry map.
+    world.spawn(ECS.EntityRecipe()
+        ..with(Scene3D.Transform(position:Math.Vec3(0.0,3.0,0.0),
+            rotation:Math.Quat.angle_axis(Math.radians(-90.0),Math.Vec3.right())))
+        ..with(Scene3D.Camera(near_plane:0.1,far_plane:180.0,vertical_fov:1.176)))
+    let box = meshes.add(Scene3D.Geometry.Cube.make())
+    world.spawn(ECS.EntityRecipe()
+        ..with(Scene3D.Transform(position:Math.Vec3(0.0,0.06,0.0),scale:Math.Vec3(0.046875,0.12,2.0)))
+        ..with(Scene3D.Mesh(box))..with(Scene3D.Material()))
+    world.spawn(ECS.EntityRecipe()
+        ..with(Scene3D.Transform(position:Math.Vec3(0.0,-0.5,0.0),scale:Math.Vec3(10.0,1.0,10.0)))
+        ..with(Scene3D.Mesh(box))..with(Scene3D.Material()))
+}
+
+func inspect_thin_contact(world:&ECS.World, device:@GPU.Device, surface:@GPU.Surface,
+    renderer:@Renderer, probe:&Probe, controller:&Application.Controller) {
+    let pixels = read_scene(device,surface,renderer)
+    var darkness = 0
+    var y = 56
+    while y < 72 {
+        var x = 56
+        while x < 72 {
+            darkness += 255 - (pixels[(y*128+x)*4] as int)
+            x++
+        }
+        y++
+    }
+    print("Subtexel contact $(probe.frame) darkness $(darkness)")
+    assert(darkness > 256)
+    if probe.frame == 0 { probe.reference = darkness }
+    else { assert(darkness * 2 > probe.reference && darkness < 2 * probe.reference) }
+    if probe.frame == 4 { controller.stop(); return }
+    for entity in world.entities() {
+        if world.has<Scene3D.Camera>(entity) {
+            world.update<Scene3D.Transform>(entity, func(t:&Scene3D.Transform) {
+                t.position.x += 0.015625
+            })
+        }
+    }
+    probe.frame++
+}
+
+test "HDR MSAA keeps a thin horizon blocker between half-resolution texel centres" {
+    var application = Application()
+    application.add_plugin(WindowPlugin(WindowPlugin.Settings()
+        ..width = 128 ..height = 128 ..hidden = true))
+    application.add_plugin(Rendering.Plugin(Rendering.Plugin.Settings(
+        antialiasing:Rendering.Antialiasing.none,presentation:false)))
+    application.add_plugin(Scene3D.Plugin(hdr:true,hdr_samples:GPU.Samples.four))
+    application.add_resource(Probe())
+    application.add_resource(Scene3D.AmbientOcclusion(enabled:true,horizons:true,visualize:true))
+    application.add_system(Application.Schedule.startup,create_thin_contact)
+    application.add_after_system(Application.Schedule.render,inspect_thin_contact)
+    assert(application.run() == 0)
+}

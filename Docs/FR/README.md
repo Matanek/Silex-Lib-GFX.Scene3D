@@ -535,6 +535,15 @@ aux quatre positions, ce qui réduit le scintillement lors des déplacements.
 Les deux options sont
 désactivées par défaut.
 
+En HDR avec MSAA, l’occlusion par horizons utilise le même nombre
+d’échantillons que la scène pour les normales et la profondeur à
+demi-résolution. Un câble ou un chanfrein qui ne couvre qu’une partie
+du pixel contribue ainsi à l’ombre. Le moteur tient compte de la longueur
+de la normale moyenne pour préserver l’ombre entre deux faces.
+Cette passe nécessite une cible multisample supplémentaire. Avec la
+reconstruction temporelle à résolution supérieure, la géométrie conserve
+un seul échantillon par pixel.
+
 Le calcul pondère progressivement les échantillons proches du plan tangent.
 Lorsque les rayons solaires à demi-résolution utilisent un historique temporel,
 le moteur reprojette aussi l’occlusion ambiante. Il vérifie la profondeur

@@ -171,6 +171,8 @@ package class Renderer {
     private var occlusion_pipeline:GPU.GraphicsPipeline? = null
     private var motion:GPU.Texture? = null
     private var motion_frame:int = 0
+    private var position_samples:GPU.Samples = GPU.Samples.one
+    private var positions_msaa:GPU.Texture? = null
     private var positions:GPU.Texture? = null
     private var position_depth:GPU.Texture? = null
     private var position_pipeline:GPU.GraphicsPipeline? = null
@@ -931,7 +933,13 @@ package class Renderer {
 
     private func render_positions(commands:&GPU.CommandBuffer) {
         commands.begin_debug_group("Scene3D normals and depth")
-        var colors:GPU.ColorTarget[] = [GPU.ColorTarget(texture:self.positions, clear:Color.transparent())]
+        var target = GPU.ColorTarget(texture:self.positions, clear:Color.transparent())
+        if let multi = self.positions_msaa {
+            target.texture = multi
+            target.resolve = self.positions
+            target.store = GPU.Store.resolve
+        }
+        var colors:GPU.ColorTarget[] = [target]
         if let motion = self.motion { colors.append(GPU.ColorTarget(texture:motion,clear:Color.transparent())) }
         var pass = commands.render(colors, GPU.DepthTarget(texture:self.position_depth))
         var matrix = Packing.matrix(self.view_projection)
@@ -1053,9 +1061,19 @@ package class Renderer {
                 GPU.GraphicsPipelineSettings(rasterizer:GPU.RasterizerState(cull:GPU.Cull.none),
                     color_targets:targets, name:"GFX.Scene3D bilateral SSAO"))
         }
-        if self.position_pipeline == null {
-            self.position_pipeline = position_pipeline(device, GPU.Cull.back, self.frame_depth_format,self.temporal_upscaling)
-            self.position_double_sided = position_pipeline(device, GPU.Cull.none, self.frame_depth_format,self.temporal_upscaling)
+        var samples = GPU.Samples.one
+        // Temporal upscaling writes a separate single-sample motion target.
+        if self.uses_occlusion() && self.occlusion.horizons && !self.temporal_upscaling {
+            samples = self.hdr_samples
+        }
+        if self.position_pipeline == null || self.position_samples != samples {
+            self.position_samples = samples
+            self.positions = null
+            self.positions_msaa = null
+            self.position_pipeline = position_pipeline(device, GPU.Cull.back,
+                self.frame_depth_format,self.temporal_upscaling,samples)
+            self.position_double_sided = position_pipeline(device, GPU.Cull.none,
+                self.frame_depth_format,self.temporal_upscaling,samples)
         }
         let width = (self.viewport.x as int + 1) / 2
         let height = (self.viewport.y as int + 1) / 2
@@ -1094,8 +1112,13 @@ package class Renderer {
                     format:GPU.TextureFormat.rgba16_float,width:width,height:height,
                     usage:GPU.TextureUsage(sampled:true,color_target:true),name:"GFX.Scene3D object motion"))
             }
+            if samples != GPU.Samples.one {
+                self.positions_msaa = device.texture(GPU.TextureSettings(format:GPU.TextureFormat.rgba16_float,
+                    width:width,height:height,samples:samples,usage:GPU.TextureUsage(color_target:true),
+                    name:"GFX.Scene3D MSAA geometry"))
+            }
             self.position_depth = device.texture(GPU.TextureSettings(
-                format:self.frame_depth_format, width:width, height:height,
+                format:self.frame_depth_format, width:width, height:height, samples:samples,
                 usage:GPU.TextureUsage(depth_stencil_target:true),
                 name:"GFX.Scene3D SSAO depth"))
         }
@@ -2915,7 +2938,8 @@ local func mesh_attributes() GPU.VertexAttribute[] {
     ]
 }
 
-local func position_pipeline(device:@GPU.Device, cull:GPU.Cull, depth_format:GPU.TextureFormat, motion:bool) GPU.GraphicsPipeline {
+local func position_pipeline(device:@GPU.Device, cull:GPU.Cull, depth_format:GPU.TextureFormat,
+    motion:bool, samples:GPU.Samples) GPU.GraphicsPipeline {
     var targets:GPU.ColorTargetFormat[] = [GPU.ColorTargetFormat(format:GPU.TextureFormat.rgba16_float)]
     var shader = GPU.ShaderProgram.hlsl(file:"../Shaders/Positions.hlsl")
     if motion {
@@ -2929,6 +2953,7 @@ local func position_pipeline(device:@GPU.Device, cull:GPU.Cull, depth_format:GPU
             depth_stencil:GPU.DepthStencilState(depth_compare:GPU.Compare.less_or_equal,
                 depth_test:true, depth_write:true),
             color_targets:targets, depth_stencil_format:depth_format,
+            multisample:GPU.MultisampleState(samples:samples),
             name:"GFX.Scene3D SSAO geometry"))
 }
 

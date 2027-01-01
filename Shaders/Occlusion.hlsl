@@ -36,19 +36,23 @@ float2 fragment_main(VertexOutput input) : SV_Target0 {
     sourceMap.GetDimensions(width, height);
     const float2 extent = float2(width, height);
     const float2 uv = input.position.xy / extent;
-    const float4 center = sourceMap.SampleLevel(sourceSampler, uv, 0);
+    const float4 center = sourceMap.Load(int3(input.position.xy, 0));
     if (center.w <= 0.0) return 0.0;
     const bool ortho = settings.w > 0.0;
     const float depth = ortho ? 1.0 : center.w;
     const float2 units = float2(1.0, -1.0) / settings.z;
     const float2 ray = (input.position.xy - extent * 0.5) * units;
     const float3 eye = float3(ortho ? 0.0.xx : -ray, 1.0);
-    const float3 normal = dot(center.xyz, eye) < 0.0 ? -center.xyz : center.xyz;
+    float3 normal = dot(center.xyz, eye) < 0.0 ? -center.xyz : center.xyz;
     const float radius = settings.x;
     const float pixels = min(radius * settings.z / depth, 96.0);
     // Cover one half-float depth step, including on distant planar faces.
     const float bias = max(radius * 0.004, center.w * 0.0011);
     if (options.x > 0.5) {
+        // MSAA resolves unit normals to their coverage-weighted mean.
+        // Use its direction for the plane test and retain its squared length.
+        float coherence = saturate(dot(normal, normal));
+        normal *= rsqrt(max(coherence, 1e-8));
         // Match the separable 1-2-1 filter. On a continuous surface each
         // parity contributes one quarter of the weight at every pixel.
         uint phase = uint(options.y);
@@ -101,7 +105,11 @@ float2 fragment_main(VertexOutput input) : SV_Target0 {
                 visible += weight * arc(horizon,axis.x,axis.y * side);
             }
         }
-        return float2(clamp((1.0-visible/max(total,1e-5))*settings.y,0.0,0.85),center.w);
+        // At a crease the mean normal tilts away from both faces, reducing
+        // their occlusion. Limit compensation to the equal-weight right
+        // angle case (squared length 1/2), including at silhouettes.
+        float blocked = saturate(1.0 - visible / max(total, 1e-5));
+        return float2(min(0.85, blocked * settings.y / max(0.5, coherence)), center.w);
     }
     const float noise = frac(52.982 * frac(dot(floor(input.position.xy), float2(0.06711056, 0.00583715))));
     const float phase = noise * 6.2831853;
