@@ -175,11 +175,14 @@ func material(
     reflection:ProbeView? = null,
     probe_mip:int = 0,
     ssao:bool = false,
-    ray_slot:int = -1
+    ray_slot:int = -1,
+    packed_orm:bool = false
 ) str {
     var bytes = storage(240)
     let address = C.address_bits(C.mutable_string_pointer(bytes))
-    write_vec4(address, 224, Math.Vec4(value.roughness_variation,value.clearcoat,value.clearcoat_roughness,0.0))
+    var shared_sample = 0.0
+    if packed_orm { shared_sample = 1.0 }
+    write_vec4(address, 224, Math.Vec4(value.roughness_variation,value.clearcoat,value.clearcoat_roughness,shared_sample))
     write_vec4(address, 0, Math.Vec4(
         value.metallic,
         value.roughness,

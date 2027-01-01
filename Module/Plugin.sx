@@ -26,6 +26,7 @@ public struct Plugin:PluginProtocol {
     var depth_prepass:bool = false
     var temporal_upscaling:bool = false
     var hdr_target_fps:float = 0.0
+    var specialize_pbr:bool = false
 
     func id() str { return "GFX.Scene3D.Plugin" }
 
@@ -47,6 +48,7 @@ public struct Plugin:PluginProtocol {
         if !host.resources().has<CanvasPanels>() { host.add_resource(CanvasPanels()) }
         host.add_resource(Renderer(cache_shadows:self.cache_shadows, hdr:self.hdr,
             hdr_samples:self.hdr_samples, hdr_max_height:self.hdr_max_height, depth_prepass:self.depth_prepass,
+            specialize_pbr:self.specialize_pbr,
             temporal_upscaling:self.temporal_upscaling,hdr_target_fps:self.hdr_target_fps))
         {
             var resources = host.resources()

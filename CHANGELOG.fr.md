@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Spécialisation optionnelle du rendu PBR Forward pour les surfaces opaques texturées avec carte écran ou sonde locale.
+
 - Reprojection des rayons solaires avec contrôle de profondeur par voisin et plafond optionnel `Skybox.sun_ray_temporal_steps`.
 
 - Ajout de la reconstruction temporelle HDR, de la résolution adaptative, du préfiltrage GGX et des reflets en espace écran en option.

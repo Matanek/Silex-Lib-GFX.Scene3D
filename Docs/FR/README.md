@@ -589,6 +589,21 @@ ambiante atténue ce rebond diffus sur les surfaces non métalliques.
 Les objets qui masquent le soleil sur le sol participent au calcul.
 Le trajet du sol vers la surface ne fait pas l’objet d’un test de visibilité.
 
+## Spécialisation PBR
+
+`Scene3D.Plugin(specialize_pbr:true)` active deux variantes du rendu Forward
+pour les surfaces opaques éclairées à simple face avec textures d’albédo,
+de normales et de métallicité/rugosité. Elles utilisent une carte écran
+ou une sonde locale. Quand l’occlusion partage la même image et les mêmes
+UV que la métallicité et la rugosité, un seul échantillon fournit les trois
+valeurs.
+
+À chaque image, le moteur vérifie qu’il y a au plus huit lumières, toutes
+ponctuelles sans ombre ou directionnelles avec au plus une projection
+d’ombre par lumière. Sinon, il reprend le shader général. Les panneaux,
+le relief procédural, le vent et la translucidité restent sur le chemin
+général. L’option est désactivée par défaut.
+
 ## Prépasse de profondeur
 
 `Scene3D.Plugin(depth_prepass:true)` remplit la profondeur avec les lots

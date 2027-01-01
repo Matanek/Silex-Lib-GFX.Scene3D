@@ -36,3 +36,10 @@ test "compile the depth-guided sun ray pass" {
     assert(program.layout().vertex.entry == "ray_vertex")
     assert(program.layout().fragment.entry == "ray_main")
 }
+
+test "compile mapped PBR with screen lighting and local reflections" {
+    let mapped = GPU.ShaderProgram.hlsl(file:"../Shaders/Forward.hlsl", fragment:"mapped_main")
+    let reflected = GPU.ShaderProgram.hlsl(file:"../Shaders/Forward.hlsl", fragment:"mapped_probe_main")
+    assert(mapped.layout().fragment.entry == "mapped_main")
+    assert(reflected.layout().fragment.entry == "mapped_probe_main")
+}

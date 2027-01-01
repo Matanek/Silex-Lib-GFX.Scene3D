@@ -1,3 +1,4 @@
+use GFX.Scene3D.Renderer.supports_mapped_lighting
 use GFX.Scene3D.Batches
 use GFX.Scene3D.Shadows
 use GFX.Color
@@ -82,6 +83,7 @@ test "world anchored sun keeps the same shadow texels as the camera moves and tu
         position:Math.Vec3(0.0, 1.6, 8.0), rotation:Math.Quat(),
         vertical_fov:1.3, near_plane:0.05, far_plane:180.0, aspect_ratio:1.78))
     assert(shadows.face_count() == 1)
+    assert(supports_mapped_lighting(lighting, shadows))
     let initial = shadows.all_faces()[0].view_projection
     shadows.rebuild(lighting, Shadows.CameraView(
         position:Math.Vec3(7.0, -3.4, -39.0), rotation:Math.Quat.angle_axis(2.0, Math.Vec3.up()),
@@ -108,6 +110,7 @@ test "pack short range point shadows below a fixed sun regardless of light order
     var shadows = Shadows.Frame()
     shadows.rebuild(lighting, null)
     assert(shadows.face_count() == 43)
+    assert(!supports_mapped_lighting(lighting, shadows))
     let extent = Shadows.atlas_size() as float
     var index = 0
     for face in shadows.all_faces() {
@@ -125,5 +128,20 @@ test "pack short range point shadows below a fixed sun regardless of light order
             previous++
         }
         index++
+    }
+}
+
+test "bound the mapped PBR reach mask after the lighting frame changes" {
+    var world = ECS.World()
+    var lighting = Frame()
+    var shadows = Shadows.Frame()
+    var count = 0
+    while count < 9 {
+        world.spawn(ECS.EntityRecipe()..with(Scene3D.Transform())
+            ..with(Scene3D.PointLight(shadow:Scene3D.Shadow(enabled:false))))
+        count++
+        lighting.rebuild(world)
+        shadows.rebuild(lighting, null)
+        assert(supports_mapped_lighting(lighting, shadows) == (count <= 8))
     }
 }

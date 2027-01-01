@@ -29,7 +29,7 @@ cbuffer MaterialUniforms : register(b0, space3) {
     float4 probeOriginIntensity;
     float4 probeMinMip;
     float4 probeMaxAO;
-    float4 finish; // roughness variation, coat coverage, coat roughness, reserved
+    float4 finish; // roughness variation, coat coverage, coat roughness, shared ORM sample
 };
 
 struct LightData {
@@ -750,7 +750,8 @@ float shadow_visibility(
     int lightIndex,
     float3 worldPosition,
     float3 normal,
-    float3 lightDirection
+    float3 lightDirection,
+    bool specialized
 ) {
     const float4 settings = shadowSettings[lightIndex];
     if (settings.x < 0.5) return 1.0;
@@ -759,7 +760,7 @@ float shadow_visibility(
     const float normalLightDot = saturate(dot(normal, lightDirection));
     const float slope = 1.0 - normalLightDot;
     const float3 offsetPosition = worldPosition + normal * settings.w * slope;
-    if (settings.x > 1.5) {
+    if (!specialized && settings.x > 1.5) {
         const float3 toFragment = offsetPosition - lights[lightIndex].positionReach.xyz;
         const float distanceToLight = length(toFragment);
         const float range = max(lights[lightIndex].positionReach.w, 0.0001);
@@ -793,7 +794,7 @@ float shadow_visibility(
     }
     int projectedFace = firstFace;
     const int faceCount = (int)shadowSlots[lightIndex].y;
-    const bool cascaded = shadowSlots[lightIndex].z < 0.5 && faceCount > 1;
+    const bool cascaded = !specialized && shadowSlots[lightIndex].z < 0.5 && faceCount > 1;
     float viewDepth = 0.0;
     if (cascaded) {
         viewDepth = dot(
@@ -848,7 +849,8 @@ float3 evaluate_light(
     float3 albedo,
     float metallic,
     float roughness,
-    float coatRoughness
+    float coatRoughness,
+    bool specialized
 ) {
     float3 lightDirection;
     float attenuation = 1.0;
@@ -860,7 +862,7 @@ float3 evaluate_light(
         const float distanceToLight = length(delta);
         if (distanceToLight <= 0.0001) return 0.0;
         lightDirection = delta / distanceToLight;
-        if (kind < 1.5) {
+        if (specialized || kind < 1.5) {
             const float radius = max(light.projection.w, 0.0001);
             const float fade = max(light.anglesFalloffSoftness.z, 0.0001);
             attenuation = 1.0 - smoothstep(radius, radius + fade, distanceToLight);
@@ -877,14 +879,14 @@ float3 evaluate_light(
     float cosine = dot(normal, lightDirection);
     const float normalLight = saturate(cosine);
     // Thin leaves pass diffuse light from the back and soften the terminator.
-    float transmission = saturate(textureRotationsB.w) * (1.0 - metallic);
+    float transmission = specialized ? 0.0 : saturate(textureRotationsB.w) * (1.0 - metallic);
     float diffuseLight = lerp(normalLight, 0.25 + 0.75 * abs(cosine), transmission);
     if (diffuseLight <= 0.0 || attenuation <= 0.0) return 0.0;
     const float visibility = shadow_visibility(
         lightIndex,
         position,
         kind > 0.5 && kind < 1.5 ? shadowNormal : normal,
-        lightDirection
+        lightDirection, specialized
     );
     if (visibility <= 0.0) return 0.0;
     const float3 halfDirection = normalLight > 0.0 ? normalize(viewDirection + lightDirection) : normal;
@@ -1168,7 +1170,7 @@ float grain(float3 p) {
     return lerp(layers.x, layers.y, f.z);
 }
 
-float4 shade_surface(VertexOutput input, bool frontFace, bool allowClip, bool ssao, bool localProbe) {
+float4 shade_surface(VertexOutput input, bool frontFace, bool allowClip, bool ssao, bool localProbe, bool specialized) {
     // Uniform per draw. Absent maps have neutral values.
     const uint flags = (uint)materialSettings.w;
     const float2 albedoUv = transformed_uv(
@@ -1177,8 +1179,8 @@ float4 shade_surface(VertexOutput input, bool frontFace, bool allowClip, bool ss
         textureRotationsA.x
     );
     float4 sampledAlbedo = 1.0;
-    [branch] if (flags & 4u) sampledAlbedo = albedoMap.Sample(albedoSampler, albedoUv);
-    const bool canvasPanel = textureRotationsB.y > 0.5;
+    [branch] if (specialized || (flags & 4u) != 0u) sampledAlbedo = albedoMap.Sample(albedoSampler, albedoUv);
+    const bool canvasPanel = !specialized && textureRotationsB.y > 0.5;
     if (canvasPanel) {
         sampledAlbedo.rgb = sampledAlbedo.a > 0.000001
             ? sampledAlbedo.rgb / sampledAlbedo.a
@@ -1192,7 +1194,7 @@ float4 shade_surface(VertexOutput input, bool frontFace, bool allowClip, bool ss
     float alpha = surfaceColor.a;
     if (alphaMode < 1.5) alpha = 1.0;
     float3 geometryNormal = normalize(input.worldNormal);
-    const bool doubleSided = (flags & 1u) != 0u;
+    const bool doubleSided = !specialized && (flags & 1u) != 0u;
     if (doubleSided && !frontFace) geometryNormal = -geometryNormal;
     const float2 normalUv = transformed_uv(
         input.uv,
@@ -1200,7 +1202,7 @@ float4 shade_surface(VertexOutput input, bool frontFace, bool allowClip, bool ss
         textureRotationsA.y
     );
     float3 normal = geometryNormal;
-    [branch] if (flags & 8u) normal = mapped_normal(
+    [branch] if (specialized || (flags & 8u) != 0u) normal = mapped_normal(
         input.worldPosition,
         geometryNormal,
         normalUv,
@@ -1220,7 +1222,7 @@ float4 shade_surface(VertexOutput input, bool frontFace, bool allowClip, bool ss
         textureRotationsA.z
     );
     float4 sampledMetallicRoughness = 1.0;
-    [branch] if (flags & 16u) sampledMetallicRoughness = metallicRoughnessMap.Sample(
+    [branch] if (specialized || (flags & 16u) != 0u) sampledMetallicRoughness = metallicRoughnessMap.Sample(
         metallicRoughnessSampler,
         metallicRoughnessUv
     );
@@ -1236,7 +1238,8 @@ float4 shade_surface(VertexOutput input, bool frontFace, bool allowClip, bool ss
         textureRotationsA.w
     );
     float sampledOcclusion = 1.0;
-    [branch] if (flags & 32u) sampledOcclusion = occlusionMap.Sample(
+    [branch] if (specialized && finish.w > 0.5) sampledOcclusion = sampledMetallicRoughness.r;
+    else if (flags & 32u) sampledOcclusion = occlusionMap.Sample(
         occlusionSampler,
         occlusionUv
     ).r;
@@ -1254,7 +1257,7 @@ float4 shade_surface(VertexOutput input, bool frontFace, bool allowClip, bool ss
         roughness = clamp(roughness * (1.0 + saturate(finish.x) * variation), 0.04, 1.0);
     }
     // A height gradient changes the light response without dirtying the albedo.
-    if (cameraPosition.w > 0.0) {
+    if (!specialized && cameraPosition.w > 0.0) {
         float3 p = input.worldPosition;
         float fade = 1.0 - smoothstep(0.018, 0.08, length(fwidth(p)));
         float height = (grain(p * 6.5) + 0.27 * grain(p * 27.0)) * 0.009;
@@ -1265,14 +1268,14 @@ float4 shade_surface(VertexOutput input, bool frontFace, bool allowClip, bool ss
             sign(determinant) / max(abs(determinant), 1e-10);
         normal = normalize(normal - gradient * fade * saturate(cameraPosition.w));
     }
-    if (materialEmission.w > 0.0) {
+    if (!specialized && materialEmission.w > 0.0) {
         float2 p = input.worldPosition.xz;
         float phase = lightingSettings.z;
         float wave = sin(dot(p, float2(1.6, 0.75)) - phase) *
                      sin(dot(p, float2(-0.4, 1.2)) - phase * 0.5);
         normal = normalize(normal + float3(0.13, 0.0, 0.04) * wave * saturate(materialEmission.w));
     }
-    const bool unlit = (flags & 2u) != 0u;
+    const bool unlit = !specialized && (flags & 2u) != 0u;
     if (unlit) {
         const float3 mapped = tone_map(albedo);
         return float4(
@@ -1316,7 +1319,7 @@ float4 shade_surface(VertexOutput input, bool frontFace, bool allowClip, bool ss
     // Build the cheap reach mask separately from the divergent shadow loop.
     uint mask = (1u << count) - 1u;
     [unroll]
-    for (int slot = 0; slot < 16; ++slot) {
+    for (int slot = 0; slot < (specialized ? 8 : 16); ++slot) {
         if (slot < count && lights[slot].colorType.w == 1.0) {
             const float3 delta = lights[slot].positionReach.xyz - input.worldPosition;
             const float reach = lights[slot].positionReach.w + 0.0001;
@@ -1352,7 +1355,7 @@ float4 shade_surface(VertexOutput input, bool frontFace, bool allowClip, bool ss
             viewDirection,
             albedo,
             metallic,
-            roughness, coatRoughness
+            roughness, coatRoughness, specialized
         );
     }
     const float2 emissionUv = transformed_uv(
@@ -1385,17 +1388,25 @@ float4 depth_main() : SV_Target0 {
 // Opaque geometry never discards. Let the GPU reject hidden fragments before
 // running the material, lighting and shadow calculations.
 float4 opaque_main(VertexOutput input, bool frontFace : SV_IsFrontFace) : SV_Target0 {
-    return shade_surface(input, frontFace, false, false, false);
+    return shade_surface(input, frontFace, false, false, false, false);
 }
 
 float4 fragment_main(VertexOutput input, bool frontFace : SV_IsFrontFace) : SV_Target0 {
-    return shade_surface(input, frontFace, true, false, false);
+    return shade_surface(input, frontFace, true, false, false, false);
 }
 
 float4 occluded_main(VertexOutput input, bool frontFace : SV_IsFrontFace) : SV_Target0 {
-    return shade_surface(input, frontFace, false, true, false);
+    return shade_surface(input, frontFace, false, true, false, false);
 }
 
 float4 probe_main(VertexOutput input, bool frontFace : SV_IsFrontFace) : SV_Target0 {
-    return shade_surface(input, frontFace, false, probeMaxAO.w > 0.5, true);
+    return shade_surface(input, frontFace, false, probeMaxAO.w > 0.5, true, false);
+}
+
+float4 mapped_main(VertexOutput input, bool frontFace : SV_IsFrontFace) : SV_Target0 {
+    return shade_surface(input, frontFace, false, true, false, true);
+}
+
+float4 mapped_probe_main(VertexOutput input, bool frontFace : SV_IsFrontFace) : SV_Target0 {
+    return shade_surface(input, frontFace, false, probeMaxAO.w > 0.5, true, true);
 }

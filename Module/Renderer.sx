@@ -17,6 +17,7 @@ use GFX.Scene3D.Batches.Batch
 use GFX.Scene3D.Batches.Draw
 use GFX.Scene3D.Batches.DrawSettings
 use GFX.Scene3D.Batches.same_matrix
+use GFX.Scene3D.Batches.same_texture
 use GFX.Scene3D.Gizmos
 use GFX.Scene3D.Grid
 use GFX.Scene3D.Instances
@@ -204,6 +205,10 @@ package class Renderer {
     private var skybox_background_uniform:str
     private let requested_samples:GPU.Samples?
     private let hdr_max_height:int
+    private let specialize_pbr:bool
+    private var mapped_lighting:bool = false
+    private var mapped_pipeline:GPU.GraphicsPipeline? = null
+    private var mapped_probe:GPU.GraphicsPipeline? = null
     private let depth_prepass:bool
     private var depth_single:GPU.GraphicsPipeline? = null
     private var depth_double:GPU.GraphicsPipeline? = null
@@ -254,9 +259,11 @@ package class Renderer {
     private var sprite_instance_packed:str
 
     init(cache_shadows:bool = false, hdr:bool = false, hdr_samples:GPU.Samples? = null, hdr_max_height:int = 0,
-        depth_prepass:bool = false, temporal_upscaling:bool = false, hdr_target_fps:float = 0.0) {
+        depth_prepass:bool = false, temporal_upscaling:bool = false, hdr_target_fps:float = 0.0,
+        specialize_pbr:bool = false) {
         self.hdr_target_fps = hdr_target_fps
         self.temporal_upscaling = temporal_upscaling
+        self.specialize_pbr = specialize_pbr
         self.depth_prepass = depth_prepass
         self.requested_samples = hdr_samples
         self.hdr_max_height = hdr_max_height
@@ -692,6 +699,17 @@ package class Renderer {
             self.ray_phase = 0
         }
         self.ray_slot = slot
+        self.mapped_lighting = self.specialize_pbr && supports_mapped_lighting(self.lighting, self.shadows)
+        if self.mapped_lighting {
+            if self.mapped_pipeline == null && self.uses_screen_map() {
+                self.mapped_pipeline = forward_pipeline(device,self.scene_format,false,false,
+                    self.scene_samples,self.frame_depth_format,occluded:true,mapped:true)
+            }
+            if self.mapped_probe == null && self.reflect_pipeline != null {
+                self.mapped_probe = forward_pipeline(device,self.scene_format,false,false,
+                    self.scene_samples,self.frame_depth_format,probe:true,mapped:true)
+            }
+        }
         if self.uses_screen_map() || self.reconstructs() { self.render_screen_map(device) }
         if self.compose != null && self.camera_ready && self.viewport.x > 0.0 && self.viewport.y > 0.0 &&
             !(self.occlusion.visualize && self.uses_occlusion()) {
@@ -1268,6 +1286,7 @@ package class Renderer {
         var source = self.draws[batch.draw_index]
         var selected = self.pipeline_for(batch.settings)
         var mip = 0
+        var has_probe = false
         if batch.probe_index >= 0 {
             var entry = self.probes[batch.probe_index]
             if let texture = entry.texture {
@@ -1281,10 +1300,22 @@ package class Renderer {
                         if let linear = self.linear_clamp_sampler { pass.fragment_sampler(7,white,linear) }
                     }
                 }
+                has_probe = true
                 mip = entry.mip
                 selected = self.reflect_pipeline
                 if batch.settings.double_sided { selected = self.reflect_double }
             }
+        }
+        var packed_orm = false
+        if self.mapped_lighting && batch.settings.alpha == GFX.Scene3D.Material.AlphaMode.opaque &&
+            !batch.settings.double_sided && !batch.settings.canvas_panel && !batch.settings.unlit &&
+            source.material.relief == 0.0 && source.material.wind_response == 0.0 &&
+            source.material.translucency == 0.0 && source.textures.albedo != null &&
+            source.textures.normal != null && source.textures.metallic_roughness != null &&
+            (has_probe || self.uses_screen_map()) {
+            if has_probe { selected = self.mapped_probe }
+            else { selected = self.mapped_pipeline }
+            packed_orm = same_texture(source.textures.metallic_roughness, source.textures.occlusion)
         }
         if let pipeline = selected {
             pass.bind(pipeline)
@@ -1306,7 +1337,7 @@ package class Renderer {
                 source.settings.double_sided,
                 source.settings.unlit,
                 source.settings.canvas_panel,
-                self.camera_position,source.reflection_probe,mip,self.uses_screen_map(),self.ray_slot
+                self.camera_position,source.reflection_probe,mip,self.uses_screen_map(),self.ray_slot,packed_orm
             )
             pass.vertex_uniform(0, vertex_uniform, 80)
             pass.fragment_uniform(0, material_uniform, 240)
@@ -2716,6 +2747,20 @@ local func position_pipeline(device:@GPU.Device, cull:GPU.Cull, depth_format:GPU
             name:"GFX.Scene3D SSAO geometry"))
 }
 
+// Match the unrolled reach mask and the single projected shadow path in Forward.
+func supports_mapped_lighting(lighting:@Lighting.Frame, shadows:@Shadows.Frame) bool {
+    if lighting.count() > 8 { return false }
+    var index = 0
+    for light in lighting.all() {
+        let faces = shadows.faces_for(index)
+        if light.kind == LightKind.sun {
+            if faces > 1 { return false }
+        } elif light.kind != LightKind.point || faces != 0 { return false }
+        index++
+    }
+    return true
+}
+
 local func forward_pipeline(
     device:@GPU.Device,
     format:GPU.TextureFormat,
@@ -2727,7 +2772,8 @@ local func forward_pipeline(
     masked:bool = false,
     occluded:bool = false,
     probe:bool = false,
-    depth_only:bool = false
+    depth_only:bool = false,
+    mapped:bool = false
 ) GPU.GraphicsPipeline {
     var cull = GPU.Cull.back
     if double_sided { cull = GPU.Cull.none }
@@ -2762,6 +2808,12 @@ local func forward_pipeline(
     if depth_only {
         shader = GPU.ShaderProgram.hlsl(file:"../Shaders/Forward.hlsl", fragment:"depth_main")
         name = "GFX.Scene3D opaque depth prepass"
+    } elif mapped && probe {
+        shader = GPU.ShaderProgram.hlsl(file:"../Shaders/Forward.hlsl", fragment:"mapped_probe_main")
+        name = "GFX.Scene3D mapped PBR with local reflections"
+    } elif mapped {
+        shader = GPU.ShaderProgram.hlsl(file:"../Shaders/Forward.hlsl", fragment:"mapped_main")
+        name = "GFX.Scene3D mapped PBR with screen map"
     } elif probe {
         shader = GPU.ShaderProgram.hlsl(file:"../Shaders/Forward.hlsl", fragment:"probe_main")
         name = "GFX.Scene3D local reflections"

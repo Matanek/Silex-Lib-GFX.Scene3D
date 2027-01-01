@@ -641,6 +641,19 @@ disables the effect. Ambient occlusion attenuates this diffuse bounce on
 nonmetallic surfaces. Objects can block sunlight reaching the ground.
 Visibility from the ground to the receiver is not tested.
 
+## PBR specialization
+
+`Scene3D.Plugin(specialize_pbr:true)` enables two Forward variants for
+single-sided, lit opaque surfaces with albedo, normal and metallic/roughness
+maps. They use a screen map or a local probe. When occlusion shares the
+metallic/roughness image and UV transform, one sample supplies all three
+values.
+
+Each frame the renderer checks for at most eight lights, all unshadowed
+points or suns with at most one shadow projection each. Otherwise it falls
+back to the general shader. Panels, procedural relief, wind and translucency
+keep the general path. This option defaults to off.
+
 ## Depth prepass
 
 `Scene3D.Plugin(depth_prepass:true)` primes depth with visible opaque batches
