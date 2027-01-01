@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Le Forward générique et les captures de sondes partagent une seule lecture anisotrope pour les canaux ORM lorsque l’image et la transformation UV coïncident.
+
 - Réutilisation de l’inverse de W fourni par la rastérisation pour l’occlusion et les rayons du Forward. Une composante interpolée en moins, avec conservation du cadrage hors écran et de la couverture MSAA.
 
 - Reconstruction des rayons guidée par la profondeur avant la boucle des lumières du Forward et lecture unique de l’historique par pixel à matrice de vue-projection identique.

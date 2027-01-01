@@ -106,6 +106,7 @@ package class Batch {
     var previous_frame:int = -1
     var object_delta:Math.Mat4? = null
     var probe_index:int = -1
+    var packed_orm:bool = false
     var cache:int
     var settings:DrawSettings
     var draw_index:int
@@ -349,6 +350,10 @@ func same_material(left:Material, right:Material) bool {
         left.wind_response == right.wind_response &&
         left.mottling == right.mottling &&
         left.translucency == right.translucency
+}
+
+func shares_orm(textures:GFX.Scene3D.Material.MaterialTextures) bool {
+    return textures.occlusion != null && same_texture(textures.metallic_roughness, textures.occlusion)
 }
 
 func same_textures(

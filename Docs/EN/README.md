@@ -663,9 +663,12 @@ non-HDR drawing belong to the shared GFX.Rendering pass and are excluded.
 
 `Scene3D.Plugin(specialize_pbr:true)` enables two Forward variants for
 single-sided, lit opaque surfaces with albedo, normal and metallic/roughness
-maps. They use a screen map or a local probe. When occlusion shares the
-metallic/roughness image and UV transform, one sample supplies all three
-values.
+maps. They use a screen map or a local probe.
+
+Even without specialization, Forward shading and probe captures sample the
+ORM texture once when occlusion and metallic/roughness use the same image,
+UV offset, scale and rotation. If any of these differ, each map is sampled
+independently.
 
 Each frame the renderer checks for at most eight lights, all unshadowed
 points or suns with at most one shadow projection each. Otherwise it falls

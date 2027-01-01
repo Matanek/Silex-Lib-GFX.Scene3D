@@ -4,6 +4,10 @@ use GFX.Assets.Model
 use GFX.Assets.GLTF
 use GFX.ECS
 use GFX.Scene3D
+use GFX.Scene3D.Batches
+use GFX.Scene3D.Material.MaterialTexture
+use GFX.Scene3D.Material.MaterialTextures
+use GFX.Color
 use GFX.Window.Plugin as WindowPlugin
 use STD.Math
 
@@ -72,4 +76,24 @@ test "render imported PBR textures and alpha materials" {
     application.add_system(Application.Schedule.startup, create_textured_scene)
     application.add_after_system(Application.Schedule.render, stop_after_pbr_render)
     assert(application.run() == 0)
+}
+
+test "share ORM only for matching image and UV transform" {
+    var images = Image.Store()
+    let image = images.add(Image.solid(Color.white()))
+    let other = images.add(Image.solid(Color.black()))
+    let packed = MaterialTexture(image, offset:Math.Vec2(0.1), scale:Math.Vec2(3.0), rotation:0.25)
+    var textures = MaterialTextures(metallic_roughness:packed, occlusion:packed)
+    assert(Batches.shares_orm(textures))
+    textures.occlusion = MaterialTexture(other, offset:packed.offset, scale:packed.scale, rotation:packed.rotation)
+    assert(!Batches.shares_orm(textures))
+    textures.occlusion = MaterialTexture(image, scale:packed.scale, rotation:packed.rotation)
+    assert(!Batches.shares_orm(textures))
+    textures.occlusion = MaterialTexture(image, offset:packed.offset, rotation:packed.rotation)
+    assert(!Batches.shares_orm(textures))
+    textures.occlusion = MaterialTexture(image, offset:packed.offset, scale:packed.scale)
+    assert(!Batches.shares_orm(textures))
+    assert(!Batches.shares_orm(MaterialTextures()))
+    assert(!Batches.shares_orm(MaterialTextures(occlusion:packed)))
+    assert(!Batches.shares_orm(MaterialTextures(metallic_roughness:packed)))
 }

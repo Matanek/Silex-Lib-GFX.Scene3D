@@ -18,7 +18,7 @@ use GFX.Scene3D.Batches.Batch
 use GFX.Scene3D.Batches.Draw
 use GFX.Scene3D.Batches.DrawSettings
 use GFX.Scene3D.Batches.same_matrix
-use GFX.Scene3D.Batches.same_texture
+use GFX.Scene3D.Batches.shares_orm
 use GFX.Scene3D.Gizmos
 use GFX.Scene3D.Grid
 use GFX.Scene3D.Instances
@@ -812,10 +812,11 @@ package class Renderer {
                     if let pipeline = selected {
                         var source = self.draws[batch.draw_index]
                         pass.bind(pipeline)
-                        self.bind_material_textures(pass,source.textures)
+                        self.bind_material_textures(pass, source.textures, batch.packed_orm)
                         var vertex = Packing.instance_draw(matrix,source.material.albedo)
                         var material = Packing.material(source.material,source.textures,source.settings.alpha,
-                            source.settings.alpha_cutoff,source.settings.double_sided,source.settings.unlit,false,probe.position)
+                            source.settings.alpha_cutoff,source.settings.double_sided,source.settings.unlit,false,probe.position,
+                            packed_orm:batch.packed_orm)
                         pass.vertex_uniform(0,vertex,80)
                         pass.fragment_uniform(0,material,240)
                         self.draw_geometry(pass,i,true)
@@ -1351,7 +1352,6 @@ package class Renderer {
                 if batch.settings.double_sided { selected = self.reflect_double }
             }
         }
-        var packed_orm = false
         if self.mapped_lighting && batch.settings.alpha == GFX.Scene3D.Material.AlphaMode.opaque &&
             !batch.settings.double_sided && !batch.settings.canvas_panel && !batch.settings.unlit &&
             source.material.relief == 0.0 && source.material.wind_response == 0.0 &&
@@ -1360,7 +1360,6 @@ package class Renderer {
             (has_probe || self.uses_screen_map()) {
             if has_probe { selected = self.mapped_probe }
             else { selected = self.mapped_pipeline }
-            packed_orm = same_texture(source.textures.metallic_roughness, source.textures.occlusion)
         }
         if let pipeline = selected {
             pass.bind(pipeline)
@@ -1368,7 +1367,7 @@ package class Renderer {
                 self.bind_panel_surface(pass, source.panel_surface)
                 self.bind_panel_defaults(pass)
             } else {
-                self.bind_material_textures(pass, source.textures)
+                self.bind_material_textures(pass, source.textures, batch.packed_orm)
             }
             var vertex_uniform = Packing.instance_draw(
                 self.view_projection,
@@ -1382,7 +1381,7 @@ package class Renderer {
                 source.settings.double_sided,
                 source.settings.unlit,
                 source.settings.canvas_panel,
-                self.camera_position,source.reflection_probe,mip,self.uses_screen_map(),self.ray_slot,packed_orm
+                self.camera_position,source.reflection_probe,mip,self.uses_screen_map(),self.ray_slot,batch.packed_orm
             )
             pass.vertex_uniform(0, vertex_uniform, 80)
             pass.fragment_uniform(0, material_uniform, 240)
@@ -1810,7 +1809,10 @@ package class Renderer {
                 meshes,
                 MeshHandle(cache.index, cache.generation)
             )
-            self.refresh_material_textures(device, images, source.textures)
+            // Compute once per active batch, shared by Forward and all six probe faces.
+            var batch = self.batches[index]
+            batch.packed_orm = shares_orm(source.textures)
+            self.refresh_material_textures(device, images, source.textures, batch.packed_orm)
             index++
         }
     }
@@ -2350,7 +2352,7 @@ package class Renderer {
         return self.shadow_pipeline
     }
 
-    private func bind_material_textures(pass:@GPU.RenderPass, textures:MaterialTextures) {
+    private func bind_material_textures(pass:@GPU.RenderPass, textures:MaterialTextures, packed_orm:bool) {
         self.bind_material_texture(
             pass,
             1,
@@ -2372,13 +2374,10 @@ package class Renderer {
             false,
             self.white_linear
         )
-        self.bind_material_texture(
-            pass,
-            4,
-            texture_handle(textures.occlusion),
-            false,
-            self.white_linear
-        )
+        // The layout still requires slot 4, even when slot 3 supplies occlusion.
+        var occlusion = Image.Handle()
+        if !packed_orm { occlusion = texture_handle(textures.occlusion) }
+        self.bind_material_texture(pass, 4, occlusion, false, self.white_linear)
         self.bind_material_texture(
             pass,
             5,
@@ -2441,7 +2440,8 @@ package class Renderer {
     private func refresh_material_textures(
         device:@GPU.Device,
         catalog:@Image.Store,
-        textures:MaterialTextures
+        textures:MaterialTextures,
+        packed_orm:bool
     ) {
         self.refresh_material_texture(device, catalog, textures.albedo, true)
         self.refresh_material_texture(device, catalog, textures.normal, false)
@@ -2451,7 +2451,7 @@ package class Renderer {
             textures.metallic_roughness,
             false
         )
-        self.refresh_material_texture(device, catalog, textures.occlusion, false)
+        if !packed_orm { self.refresh_material_texture(device, catalog, textures.occlusion, false) }
         self.refresh_material_texture(device, catalog, textures.emission, true)
     }
 

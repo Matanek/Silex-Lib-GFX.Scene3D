@@ -614,9 +614,12 @@ partagée de GFX.Rendering et sont hors mesure.
 `Scene3D.Plugin(specialize_pbr:true)` active deux variantes du rendu Forward
 pour les surfaces opaques éclairées à simple face avec textures d’albédo,
 de normales et de métallicité/rugosité. Elles utilisent une carte écran
-ou une sonde locale. Quand l’occlusion partage la même image et les mêmes
-UV que la métallicité et la rugosité, un seul échantillon fournit les trois
-valeurs.
+ou une sonde locale.
+
+Même sans spécialisation, le Forward et les captures de sondes lisent une
+seule fois la texture ORM si l’occlusion et la métallicité/rugosité utilisent
+la même image avec les mêmes décalage, échelle et rotation UV. Si une de ces
+propriétés diffère, les deux lectures restent indépendantes.
 
 À chaque image, le moteur vérifie qu’il y a au plus huit lumières, toutes
 ponctuelles sans ombre ou directionnelles avec au plus une projection

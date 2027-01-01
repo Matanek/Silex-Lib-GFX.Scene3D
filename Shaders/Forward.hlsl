@@ -1265,7 +1265,7 @@ float4 shade_surface(VertexOutput input, bool frontFace, bool allowClip, bool ss
         textureRotationsA.w
     );
     float sampledOcclusion = 1.0;
-    [branch] if (specialized && finish.w > 0.5) sampledOcclusion = sampledMetallicRoughness.r;
+    [branch] if (finish.w > 0.5) sampledOcclusion = sampledMetallicRoughness.r;
     else if (flags & 32u) sampledOcclusion = occlusionMap.Sample(
         occlusionSampler,
         occlusionUv
