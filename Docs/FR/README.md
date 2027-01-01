@@ -765,4 +765,7 @@ Les deux effets sont désactivés par défaut. La vue isolée du SSAO les ignore
 En composition HDR, `ToneMapping.sharpness` accentue les détails avant
 l’ajout du halo. Sa valeur est limitée à l’intervalle de 0 à 1. À zéro
 (valeur par défaut), le shader ignore les quatre lectures voisines.
-Le gain diminue sur les forts contrastes pour préserver les bords lumineux.
+Le shader compare les voisins opposés sur chaque axe. Il atténue les
+variations de contraste des traits fins lorsque le gradient change de signe
+et réduit le gain près des bords très contrastés. Les reflets d’un pixel
+peuvent ainsi paraître moins marqués en mouvement comme à l’arrêt.

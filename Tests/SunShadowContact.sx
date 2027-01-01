@@ -600,6 +600,13 @@ func create_dim_edge(world:&ECS.World, meshes:&Scene3D.Meshes) {
         ..with(Scene3D.Transform())
         ..with(Scene3D.Mesh(meshes.add(Scene3D.Geometry.Cube.make())))
         ..with(Scene3D.Material(emission:Color.white(),emission_intensity:0.09)))
+    // At depth 4 a pixel spans 1/16 world unit. Centre a one-pixel
+    // stripe on column 96 with the same radiance as the broad face.
+    let stripe = Scene3D.Geometry.Cube.make(Math.Vec3(0.0625,1.0,0.01))
+    world.spawn(ECS.EntityRecipe()
+        ..with(Scene3D.Transform(position:Math.Vec3(2.03125,0.0,1.0)))
+        ..with(Scene3D.Mesh(meshes.add(stripe)))
+        ..with(Scene3D.Material(emission:Color.white(),emission_intensity:0.09)))
 }
 
 func inspect_detail(device:@GPU.Device, surface:@GPU.Surface,
@@ -614,16 +621,21 @@ func inspect_detail(device:@GPU.Device, surface:@GPU.Surface,
         x++
     }
     assert(center > 10 && center < 230 && pixels[(64*128+79)*4] == 0)
+    let stripe = pixels[(64*128+96)*4] as int
+    assert(pixels[(64*128+95)*4] == 0 && pixels[(64*128+97)*4] == 0)
     if tone.sharpness == 0.0 {
+        assert(stripe == center)
         assert(peak == center)
         tone.sharpness = 1.0
     } else {
+        print("HDR ridge $(stripe) face $(center) edge $(peak)")
+        assert(stripe > center/2 && stripe < center)
         assert(peak > center+2 && peak < center+32)
         controller.stop()
     }
 }
 
-test "HDR sharpening lifts a dim edge without a halo on black" {
+test "HDR sharpening lifts a dim step and limits a one-pixel ridge without a halo" {
     var application = Application()
     application.add_plugin(WindowPlugin(WindowPlugin.Settings()
         ..width = 128 ..height = 128 ..hidden = true))

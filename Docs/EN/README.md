@@ -796,5 +796,7 @@ The isolated SSAO view bypasses both.
 
 In HDR composition, `ToneMapping.sharpness` enhances detail before adding
 bloom. The shader clamps the strength to the 0–1 range. At zero (the default)
-it skips the four neighboring samples. Gain falls off across high contrast
-edges to limit ringing around highlights.
+it skips the four neighboring samples. The shader compares opposite neighbors on
+each axis. It dampens thin lines where the gradient reverses and reduces
+gain near high-contrast edges. Single-pixel highlights can therefore appear
+less pronounced both in motion and at rest.

@@ -94,10 +94,35 @@ float4 compose_main(VertexOutput input) : SV_Target0 {
     [branch] if (strength > 0.0) {
         const float3 weights = float3(0.2126, 0.7152, 0.0722);
         float center = dot(scene.rgb, weights);
-        float surround = dot(tent(sourceMap, sourceSampler, uv), weights);
+        uint w, h;
+        sourceMap.GetDimensions(w, h);
+        float2 stepUV = 1.0 / float2(w, h);
+        float2 dx = float2(stepUV.x, 0);
+        float2 dy = float2(0, stepUV.y);
+        float4 neighbors = float4(
+            dot(sourceMap.SampleLevel(sourceSampler, uv - dx, 0).rgb, weights),
+            dot(sourceMap.SampleLevel(sourceSampler, uv - dy, 0).rgb, weights),
+            dot(sourceMap.SampleLevel(sourceSampler, uv + dx, 0).rgb, weights),
+            dot(sourceMap.SampleLevel(sourceSampler, uv + dy, 0).rgb, weights));
+
+        // A gradient reversal across either axis marks a narrow ridge
+        // or trough. Do not amplify changes in its subpixel coverage.
+        float2 lo = min(neighbors.xy, neighbors.zw);
+        float2 hi = max(neighbors.xy, neighbors.zw);
+        float2 reversal = abs(center - clamp(center, lo, hi));
+        float ridge = smoothstep(0.008, 0.08, max(reversal.x, reversal.y) / (center + 0.012));
+
+        // Use the strongest transition, not the average, to suppress
+        // halos at contacts. Keep headroom for dim edges against black.
+        float low = min(lo.x, lo.y);
+        float high = max(hi.x, hi.y);
+        float rise = (high - center) / (high + center + 0.012);
+        float fall = (center - low) / (center + low + 0.012);
+        float edge = max(rise, fall * smoothstep(0.35, 0.70, center));
+        float surround = dot(neighbors, float4(0.25, 0.25, 0.25, 0.25));
         float contrast = (center - surround) / (center + surround + 0.012);
-        float gain = clamp(contrast * 1.8, -0.22, 0.22);
-        scene.rgb *= 1.0 + strength * gain * (1.0 - smoothstep(0.35, 0.85, abs(contrast)));
+        float gain = lerp(clamp(contrast * 1.56, -0.14, 0.14), -0.4 * contrast, ridge);
+        scene.rgb *= 1.0 + strength * gain * (1.0 - smoothstep(0.12, 0.37, edge));
     }
     if (effects.x > 0.0) {
         scene.rgb += effects.x * (0.25 * narrow.SampleLevel(narrowSampler, uv, 0).rgb +

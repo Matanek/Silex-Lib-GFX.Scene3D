@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Réduction du scintillement des traits fins et des ombres de contact lorsque la netteté HDR est active.
+
 - Réduction du scintillement de l’occlusion par horizons en mouvement grâce à un échantillonnage adapté au filtre bilatéral.
 
 - Correction des marches dans les pénombres solaires et réduction des hachures de l’occlusion ambiante par horizons.

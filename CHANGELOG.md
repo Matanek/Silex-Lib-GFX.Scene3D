@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Reduce shimmer on fine lines and contact shadows when HDR sharpening is enabled.
+
 - Reduce horizon occlusion shimmer during camera motion by matching the sample pattern to the bilateral filter.
 
 - Smooth stair steps in soft sun shadows and reduce hatching in horizon-based ambient occlusion.
