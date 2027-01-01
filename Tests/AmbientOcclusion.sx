@@ -169,3 +169,56 @@ func check_occlusion(horizons:bool, msaa:bool = false, limit_ahead:bool = false)
     application.add_after_system(Application.Schedule.render, inspect)
     assert(application.run() == 0)
 }
+
+struct MotionProbe {
+    var previous:uint8[] = []
+}
+
+func inspect_motion(world:&ECS.World, device:@GPU.Device, surface:@GPU.Surface,
+    renderer:@Renderer, probe:&MotionProbe, controller:&Application.Controller) {
+    let pixels = read_scene(device, surface, renderer)
+    if probe.previous.count() == 0 {
+        probe.previous = pixels
+        // At this field of view, 3/16 world units translate the floor by
+        // six pixels, switching the parity of half-resolution samples.
+        for entity in world.entities() {
+            if world.has<Scene3D.Camera>(entity) {
+                world.update<Scene3D.Transform>(entity, func(t:&Scene3D.Transform) {
+                    t.position.z += 0.1875
+                })
+            }
+        }
+        return
+    }
+    var difference = 0.0
+    var darkness = 0
+    var y = 55
+    while y < 67 {
+        var x = 84
+        while x < 92 {
+            let current = pixels[(y*128+x)*4] as int
+            let previous = probe.previous[((y+6)*128+x)*4] as int
+            difference += Math.abs(current - previous)
+            darkness += 255 - current
+            x++
+        }
+        y++
+    }
+    print("Moving horizon AO difference $(difference / 96.0), darkness $(darkness / 96)")
+    assert(darkness > 96 * 5 && difference < 96.0 * 1.4)
+    controller.stop()
+}
+
+test "horizon visibility stays stable along a wall during a lateral camera move" {
+    var application = Application()
+    application.add_plugin(WindowPlugin(WindowPlugin.Settings()
+        ..width = 128 ..height = 128 ..hidden = true))
+    application.add_plugin(Rendering.Plugin(Rendering.Plugin.Settings(
+        antialiasing:Rendering.Antialiasing.none, presentation:false)))
+    application.add_plugin(Scene3D.Plugin())
+    application.add_resource(MotionProbe())
+    application.add_resource(Scene3D.AmbientOcclusion(enabled:true,horizons:true,visualize:true))
+    application.add_system(Application.Schedule.startup, create_scene)
+    application.add_after_system(Application.Schedule.render, inspect_motion)
+    assert(application.run() == 0)
+}

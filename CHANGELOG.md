@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Reduce horizon occlusion shimmer during camera motion by matching the sample pattern to the bilateral filter.
+
 - Smooth stair steps in soft sun shadows and reduce hatching in horizon-based ambient occlusion.
 
 - Fuse ambient occlusion filtering with half-resolution sun rays and reuse normals, depth and raw occlusion while inputs stay unchanged.

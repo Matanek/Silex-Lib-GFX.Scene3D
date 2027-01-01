@@ -528,9 +528,11 @@ Les ombres mobiles à profondeur constante peuvent persister brièvement.
 
 `AmbientOcclusion.horizons` remplace la spirale SSAO par deux coupes
 orthogonales de six échantillons. Le calcul intègre le cosinus entre les
-horizons visibles et conserve le filtre bilatéral. La rotation des coupes
-sur un quart de tour et la variation indépendante des distances de sondage
-limitent les hachures au pied des objets. Les deux options sont
+horizons visibles et conserve le filtre bilatéral. Le moteur répartit quatre
+orientations et quatre décalages radiaux sur chaque groupe de 2 × 2 pixels
+à demi-résolution. À profondeur constante, le filtre donne le même poids
+aux quatre positions, ce qui réduit le scintillement lors des déplacements.
+Les deux options sont
 désactivées par défaut.
 
 ## Éclairage indirect précalculé

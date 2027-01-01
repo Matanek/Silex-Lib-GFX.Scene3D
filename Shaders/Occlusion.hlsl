@@ -48,13 +48,13 @@ float2 fragment_main(VertexOutput input) : SV_Target0 {
     const float pixels = min(radius * settings.z / depth, 96.0);
     // Cover one half-float depth step, including on distant planar faces.
     const float bias = max(radius * 0.004, center.w * 0.0011);
-    const float noise = frac(52.982 * frac(dot(floor(input.position.xy), float2(0.06711056, 0.00583715))));
-    const float phase = noise * 6.2831853;
     if (options.x > 0.5) {
-        // The two bidirectional slices repeat every quarter turn. Rotate
-        // inside that interval and decorrelate radial jitter from direction.
-        float rotation = noise * 1.57079633;
-        float jitter = frac(dot(floor(input.position.xy), float2(0.75487766,0.56984029)));
+        // Match the separable 1-2-1 filter. On a continuous surface each
+        // parity contributes one quarter of the weight at every pixel.
+        uint2 cell = uint2(input.position.xy) & 1u;
+        uint stratum = cell.x * 2u + (cell.y ^ cell.x);
+        float rotation = (float(stratum) + 0.5) * (1.57079633 / 4.0);
+        float jitter = (float(cell.y * 2u + cell.x) + 0.5) * 0.25;
         float3 v = normalize(eye);
         float visible = 0.0;
         float total = 0.0;
@@ -98,6 +98,8 @@ float2 fragment_main(VertexOutput input) : SV_Target0 {
         }
         return float2(clamp((1.0-visible/max(total,1e-5))*settings.y,0.0,0.85),center.w);
     }
+    const float noise = frac(52.982 * frac(dot(floor(input.position.xy), float2(0.06711056, 0.00583715))));
+    const float phase = noise * 6.2831853;
     const float2 axis = float2(cos(phase), sin(phase));
     float sum = 0.0;
     [unroll]

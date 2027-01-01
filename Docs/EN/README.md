@@ -584,9 +584,10 @@ shadows at unchanged receiver depth can linger briefly.
 
 `AmbientOcclusion.horizons` replaces the SSAO spiral with two perpendicular
 slices of six samples each. It integrates the cosine between visible horizons
-and keeps the bilateral filter. Rotating the slices over a quarter turn
-and varying the sample distances independently reduces crosshatching
-along contact edges. Both options default to false.
+and keeps the bilateral filter. Each 2 × 2 group of half-resolution pixels
+uses four orientations and four radial offsets. At constant depth the filter
+weights all four positions equally, reducing shimmer during camera motion.
+Both options default to false.
 
 ## Baked indirect lighting
 

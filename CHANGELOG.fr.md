@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Réduction du scintillement de l’occlusion par horizons en mouvement grâce à un échantillonnage adapté au filtre bilatéral.
+
 - Correction des marches dans les pénombres solaires et réduction des hachures de l’occlusion ambiante par horizons.
 
 - Fusion du filtre d’occlusion ambiante avec les rayons à demi-résolution et réutilisation des normales, de la profondeur et de l’occlusion brute à entrées constantes.
