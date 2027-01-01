@@ -1,0 +1,43 @@
+use GFX.Scene3D.OcclusionCulling
+use GFX.Scene3D.OcclusionCulling.Bounds
+use GFX.Scene3D.OcclusionCulling.Span
+use STD.Math
+
+func target(x:float, z:float) Bounds {
+    return Bounds(center:Math.Vec3(x,0.0,z),extent:Math.Vec3(0.05))
+}
+
+test "only fully hidden ranges behind a solid can be dropped" {
+    var view = OcclusionCulling()
+    view.add_box(Math.Vec3(0.0,0.0,0.5),Math.Vec3(0.4,0.4,0.2))
+    view.prepare(Math.Mat4.identity(),Math.Vec3(),true)
+    assert(!view.visible(target(0.0,0.8),12))
+    assert(view.visible(target(0.35,0.8),12))
+    assert(view.visible(target(0.0,0.42),12))
+    assert(view.occluded_triangles() == 12)
+    view.prepare(Math.Mat4.identity(),Math.Vec3(),false)
+    assert(view.visible(target(0.0,0.8),12))
+    view.prepare(Math.Mat4.identity(),Math.Vec3(0.0,0.0,1.0),true)
+    assert(!view.visible(target(0.0,0.1),12))
+    view.clear()
+    view.add_box(Math.Vec3(0.0,0.0,0.05),Math.Vec3(0.4,0.4,0.2))
+    view.prepare(Math.Mat4.identity(),Math.Vec3(),true)
+    assert(view.visible(target(0.0,0.8),12))
+}
+
+test "preserve order, merge adjacent ranges and retain the tail" {
+    var view = OcclusionCulling()
+    view.add_box(Math.Vec3(0.5,0.0,0.5),Math.Vec3(0.2,0.4,0.4))
+    view.prepare(Math.Mat4.identity(),Math.Vec3(0.0,0.0,0.5),true)
+    let sections:Bounds[] = [target(0.1,0.5),target(-1.02,0.5),target(0.9,0.5),target(-1.3,0.5),target(-0.9,0.5)]
+    var runs:Span[] = []
+    view.select(sections,2310,runs)
+    assert(runs.count() == 2)
+    assert(runs[0].first == 0 && runs[0].count == 1152)
+    assert(runs[1].first == 2304 && runs[1].count == 6)
+    assert(view.frustum_triangles() == 192 && view.occluded_triangles() == 192)
+    view.clear()
+    view.prepare(Math.Mat4.identity(),Math.Vec3(),true)
+    view.select(sections,2310,runs)
+    assert(runs[0].count == 1728 && view.occluded_triangles() == 0)
+}

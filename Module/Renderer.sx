@@ -1,3 +1,6 @@
+use GFX.Scene3D.OcclusionCulling.OcclusionCulling
+use GFX.Scene3D.OcclusionCulling.Bounds
+use GFX.Scene3D.OcclusionCulling.partition
 use GFX.Scene3D.PassProfile.PassProfile
 use GFX.Scene3D.Prefilter
 use STD.Time.Clock
@@ -41,6 +44,7 @@ use GFX.Scene3D.Transform
 use STD.Math
 
 class CachedMesh {
+    var sections:Bounds[] = []
     let index:int
     let generation:int
     var revision:int
@@ -211,6 +215,7 @@ package class Renderer {
     private var mapped_lighting:bool = false
     private var mapped_pipeline:GPU.GraphicsPipeline? = null
     private var mapped_probe:GPU.GraphicsPipeline? = null
+    private var culling:OcclusionCulling?
     private let limit_render_ahead:bool
     private let depth_prepass:bool
     private var depth_single:GPU.GraphicsPipeline? = null
@@ -263,7 +268,8 @@ package class Renderer {
 
     init(cache_shadows:bool = false, hdr:bool = false, hdr_samples:GPU.Samples? = null, hdr_max_height:int = 0,
         depth_prepass:bool = false, temporal_upscaling:bool = false, hdr_target_fps:float = 0.0,
-        specialize_pbr:bool = false, pass_profile:PassProfile? = null, limit_render_ahead:bool = false) {
+        specialize_pbr:bool = false, pass_profile:PassProfile? = null, limit_render_ahead:bool = false, culling:OcclusionCulling? = null) {
+        self.culling = culling
         self.limit_render_ahead = limit_render_ahead
         self.hdr_target_fps = hdr_target_fps
         self.temporal_upscaling = temporal_upscaling
@@ -665,6 +671,20 @@ package class Renderer {
         self.prepare_sprite_instances(device)
         self.rebuild_batch_bounds()
         self.refresh_spatial_chunks(device)
+        if var culling = self.culling {
+            culling.prepare(self.view_projection,self.camera_position,self.orthographic == 0.0)
+            var index = 0
+            while index < self.active_batches {
+                var batch = self.batches[index]
+                var cache = self.meshes[batch.cache]
+                batch.filtered = self.camera_ready && batch.models.count() == 1 &&
+                    self.draws[batch.draw_index].material.wind_response == 0.0 && batch.active_chunks == 0 &&
+                    batch.settings.alpha == GFX.Scene3D.Material.AlphaMode.opaque &&
+                    !cache.sections.is_empty() && same_matrix(batch.models[0],Math.Mat4.identity())
+                if batch.filtered { culling.select(cache.sections,cache.index_count,batch.spans) }
+                index++
+            }
+        }
         if self.skybox.enabled && self.skybox.visible && self.cloud_lattice == null {
             self.cloud_lattice = upload_texture(device, cloud_noise_image(), false, "GFX.Scene3D cloud lattice")
         }
@@ -1422,10 +1442,9 @@ package class Renderer {
                         }
                     } else {
                         pass.vertex_buffer(1, instances)
-                        pass.draw_indexed(
-                            cache.index_count,
-                            batch.models.count()
-                        )
+                        if batch.filtered && !capture {
+                            for span in batch.spans { pass.draw_indexed(span.count,1,span.first) }
+                        } else { pass.draw_indexed(cache.index_count,batch.models.count()) }
                     }
                 }
             }
@@ -2542,6 +2561,7 @@ package class Renderer {
         if cache.revision == revision { return }
         self.cached_batch_count = -1
         let mesh = catalog.snapshot(handle)
+        if self.culling != null { cache.sections = partition(mesh) }
         cache.local_radius = geometry_radius(mesh)
         let vertex_count = mesh.vertex_count() * 48
         let index_count = mesh.index_count() * 4

@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Ajout de `OcclusionCulling` pour filtrer les plages de triangles hors champ ou occultées par des volumes opaques déclarés.
+
 - Ajout de l’option `limit_render_ahead` pour limiter l’avance du CPU sur le GPU pendant le rendu HDR avec cartes écran.
 
 - Le Forward générique et les captures de sondes partagent une seule lecture anisotrope pour les canaux ORM lorsque l’image et la transformation UV coïncident.

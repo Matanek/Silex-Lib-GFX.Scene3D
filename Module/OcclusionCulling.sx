@@ -1,0 +1,149 @@
+use STD.Math
+use GFX.Scene3D.Geometry
+
+package struct Bounds {
+    let center:Math.Vec3
+    let extent:Math.Vec3
+
+    func support(p:Math.Vec4) float {
+        return Math.abs(p.x)*self.extent.x + Math.abs(p.y)*self.extent.y + Math.abs(p.z)*self.extent.z
+    }
+}
+
+package struct Span {
+    let first:int
+    let count:int
+}
+
+local func section_indices() int { return 192*3 }
+
+// Preserve the original index order and all vertex attributes.
+package func partition(mesh:@Geometry.Mesh) Bounds[] {
+    var result:Bounds[] = []
+    if mesh.index_count() < 2*section_indices() { return result }
+    let vertices = mesh.vertices()
+    let indices = mesh.indices()
+    var i = 0
+    while i < mesh.index_count() {
+        var low = vertices[indices[i] as int].position
+        var high = low
+        var end = i+section_indices()
+        if end > mesh.index_count() { end = mesh.index_count() }
+        while i < end {
+            let p = vertices[indices[i] as int].position
+            low = low.minimum(p)
+            high = high.maximum(p)
+            i++
+        }
+        result.append(Bounds(center:low.add(high).multiply(0.5), extent:high.subtract(low).multiply(0.5)))
+    }
+    return result
+}
+
+// Slopes of the four edges of an inset opaque rectangle from the eye.
+struct Silhouette {
+    let across_x:bool
+    let direction:float
+    let depth:float
+    let left:float
+    let right:float
+    let bottom:float
+    let top:float
+
+    func hides(c:Math.Vec3, e:Math.Vec3) bool {
+        var z = c.z
+        var dz = e.z
+        var x = c.x
+        var dx = e.x
+        if self.across_x { z = c.x; dz = e.x; x = c.z; dx = e.z }
+        let near = z*self.direction-dz
+        if near <= self.depth+0.001 { return false }
+        let far = near+2.0*dz
+        // Every corner must be strictly inside the same shadow volume.
+        return x-dx > Math.max(self.left*near,self.left*far)+0.001 &&
+            x+dx < Math.min(self.right*near,self.right*far)-0.001 &&
+            c.y-e.y > Math.max(self.bottom*near,self.bottom*far)+0.001 &&
+            c.y+e.y < Math.min(self.top*near,self.top*far)-0.001
+    }
+}
+
+public class OcclusionCulling {
+    private var boxes:Bounds[] = []
+    private var faces:Silhouette[] = []
+    private var planes:Math.Vec4[] = []
+    private var eye:Math.Vec3 = Math.Vec3()
+    private var outside:int = 0
+    private var hidden:int = 0
+
+    // Caller guarantees the entire world-space box stays inside opaque geometry.
+    func add_box(center:Math.Vec3, size:Math.Vec3) {
+        if size.x > 0.0 && size.y > 0.0 && size.z > 0.0 {
+            self.boxes.append(Bounds(center:center,extent:size.multiply(0.5)))
+        }
+    }
+
+    func clear() { self.boxes.clear() }
+    func frustum_triangles() int { return self.outside }
+    func occluded_triangles() int { return self.hidden }
+
+    private func excluded(b:Bounds) bool {
+        for p in self.planes {
+            if p.xyz().dot(b.center)+p.w+b.support(p) < -0.001 { return true }
+        }
+        return false
+    }
+
+    package func prepare(matrix:Math.Mat4, eye:Math.Vec3, perspective:bool) {
+        self.outside = 0
+        self.hidden = 0
+        self.eye = eye
+        self.faces.clear()
+        let w = matrix.row(3)
+        let near = matrix.row(2)
+        self.planes = [w.add(matrix.row(0)),w.subtract(matrix.row(0)),
+            w.add(matrix.row(1)),w.subtract(matrix.row(1)),near,w.subtract(near)]
+        if !perspective { return }
+        for b in self.boxes {
+            if self.excluded(b) || near.xyz().dot(b.center)+near.w-b.support(near) <= 0.001 { continue }
+            let c = b.center.subtract(eye)
+            let e = b.extent
+            let across = Math.abs(c.x)*e.z > Math.abs(c.z)*e.x
+            var z = c.z
+            var dz = e.z
+            var x = c.x
+            var dx = e.x
+            if across { z = c.x; dz = e.x; x = c.z; dx = e.z }
+            let distance = Math.abs(z)-dz
+            if distance <= 0.001 { continue }
+            var direction = 1.0
+            if z < 0.0 { direction = -1.0 }
+            self.faces.append(Silhouette(across_x:across,direction:direction,depth:distance,left:(x-dx)/distance,
+                right:(x+dx)/distance,bottom:(c.y-e.y)/distance,top:(c.y+e.y)/distance))
+        }
+    }
+
+    package func visible(b:Bounds, triangles:int) bool {
+        if self.excluded(b) { self.outside += triangles; return false }
+        let relative = b.center.subtract(self.eye)
+        for face in self.faces {
+            if face.hides(relative,b.extent) { self.hidden += triangles; return false }
+        }
+        return true
+    }
+
+    package func select(sections:@Bounds[], count:int, runs:&Span[]) {
+        runs.clear()
+        var start = 0
+        var i = 0
+        for b in sections {
+            var end = i+section_indices()
+            if end > count { end = count }
+            if !self.visible(b,(end-i)/3) {
+                if i > start { runs.append(Span(first:start,count:i-start)) }
+                start = end
+            }
+            i = end
+        }
+        if count > start { runs.append(Span(first:start,count:count-start)) }
+    }
+}

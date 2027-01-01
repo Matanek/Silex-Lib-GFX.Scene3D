@@ -1,3 +1,4 @@
+use GFX.Scene3D.OcclusionCulling.OcclusionCulling
 use GFX.Scene3D.PassProfile.PassProfile
 use GFX.Application
 use GFX.Application.Plugin as PluginProtocol
@@ -30,6 +31,7 @@ public struct Plugin:PluginProtocol {
     var specialize_pbr:bool = false
     var pass_profile:PassProfile? = null
     var limit_render_ahead:bool = false
+    var culling:OcclusionCulling? = null
 
     func id() str { return "GFX.Scene3D.Plugin" }
 
@@ -51,7 +53,7 @@ public struct Plugin:PluginProtocol {
         if !host.resources().has<CanvasPanels>() { host.add_resource(CanvasPanels()) }
         host.add_resource(Renderer(cache_shadows:self.cache_shadows, hdr:self.hdr,
             hdr_samples:self.hdr_samples, hdr_max_height:self.hdr_max_height, depth_prepass:self.depth_prepass,
-            specialize_pbr:self.specialize_pbr, pass_profile:self.pass_profile, limit_render_ahead:self.limit_render_ahead,
+            specialize_pbr:self.specialize_pbr, pass_profile:self.pass_profile, limit_render_ahead:self.limit_render_ahead, culling:self.culling,
             temporal_upscaling:self.temporal_upscaling,hdr_target_fps:self.hdr_target_fps))
         {
             var resources = host.resources()

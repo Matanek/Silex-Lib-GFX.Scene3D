@@ -641,6 +641,24 @@ disables the effect. Ambient occlusion attenuates this diffuse bounce on
 nonmetallic surfaces. Objects can block sunlight reaching the ground.
 Visibility from the ground to the receiver is not tested.
 
+## Cull invisible geometry
+
+Pass a `Scene3D.OcclusionCulling()` instance to `Scene3D.Plugin(culling:visibility)`
+to filter index ranges in the main view. With no boxes, only the camera frustum
+applies. For perspective views, `visibility.add_box(center,size)` declares a
+world-axis-aligned occluder. Both arguments are `Math.Vec3` values giving the
+center and full dimensions. Keep the entire box inside a visible, closed,
+opaque solid, inset from bevels. Call `visibility.clear()` and rebuild the list
+before moving or removing the solids. A box across an opening can hide scenery.
+
+The renderer divides opaque meshes of at least 384 triangles into ranges of
+192 triangles. Filtering applies to single-model batches with an identity
+transform and no wind animation. Group nearby triangles together when building
+the mesh. Adjacent visible ranges share one draw. Shadows and probes keep their
+own visibility tests. `frustum_triangles()` and `occluded_triangles()` count
+rejections during the last preparation, once per range across all passes.
+Measure draw calls and frame times along your route as well.
+
 ## Limit CPU render ahead
 
 With `Scene3D.Plugin(hdr:true, limit_render_ahead:true)`, the renderer requests

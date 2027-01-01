@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Add `OcclusionCulling` to skip triangle ranges outside the frustum or hidden by declared opaque volumes.
+
 - Add `limit_render_ahead` to bound CPU lead during HDR rendering with screen maps.
 
 - Reuse one anisotropic sample for matching ORM channels in generic Forward shading and reflection probe captures when the image and UV transform match.

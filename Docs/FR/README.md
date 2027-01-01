@@ -589,6 +589,26 @@ ambiante atténue ce rebond diffus sur les surfaces non métalliques.
 Les objets qui masquent le soleil sur le sol participent au calcul.
 Le trajet du sol vers la surface ne fait pas l’objet d’un test de visibilité.
 
+## Écarter la géométrie invisible
+
+Passez une instance de `Scene3D.OcclusionCulling()` à `Scene3D.Plugin(culling:visibility)`
+pour filtrer les plages d’indices de la vue principale. Sans boîte, seul le
+champ de la caméra intervient. En perspective, `visibility.add_box(center,size)`
+déclare un volume occultant aligné sur les axes du monde. Les deux vecteurs
+`Math.Vec3` donnent le centre et les dimensions complètes. Gardez toute la boîte
+à l’intérieur d’un solide opaque fermé et visible, en retrait des chanfreins.
+Appelez `visibility.clear()` et redéclarez les volumes avant de déplacer ou
+retirer leurs supports. Une boîte devant une ouverture peut masquer le décor.
+
+Le moteur découpe les maillages opaques de 384 triangles ou plus en plages de
+192 triangles. Le filtrage concerne les lots à modèle unique, de transformation
+identité, sans animation par le vent. Regroupez les triangles voisins à la
+construction du maillage. Les plages visibles contiguës partagent un appel.
+Les ombres et les sondes conservent leurs propres tests de visibilité.
+`frustum_triangles()` et `occluded_triangles()` comptent les rejets à la dernière
+préparation, une fois par plage, même si plusieurs passes la réutilisent.
+Mesurez aussi les appels de dessin et le temps par image sur votre parcours.
+
 ## Limiter l’avance du CPU
 
 Avec `Scene3D.Plugin(hdr:true, limit_render_ahead:true)`, le moteur demande une

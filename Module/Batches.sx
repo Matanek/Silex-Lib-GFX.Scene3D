@@ -1,3 +1,4 @@
+use GFX.Scene3D.OcclusionCulling.Span
 use GFX.ECS
 use GFX.Scene3D.ReflectionProbe.Capture as ProbeView
 use GFX.GPU
@@ -102,6 +103,8 @@ package class SpatialChunk {
 }
 
 package class Batch {
+    var filtered:bool = false
+    var spans:Span[] = []
     var previous_entity:ECS.Entity = ECS.Entity()
     var previous_frame:int = -1
     var object_delta:Math.Mat4? = null
